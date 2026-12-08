@@ -4,6 +4,7 @@
 #![cfg(windows)]
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use docchain_raster::Channels;
 use docchain_render::testing::sample_pdf;
@@ -12,9 +13,13 @@ use docchain_spooler::{JobState, PrintOptions, SpoolError, print_pdf, printer, p
 
 const PDF_PRINTER: &str = "Microsoft Print to PDF";
 
-fn renderer() -> Renderer {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pdfium");
-    Renderer::load(&dir).unwrap_or_else(|e| panic!("{e} (run scripts/fetch-pdfium.ps1)"))
+/// pdfium binds once per process, so every test shares one renderer.
+fn renderer() -> &'static Renderer {
+    static RENDERER: OnceLock<Renderer> = OnceLock::new();
+    RENDERER.get_or_init(|| {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pdfium");
+        Renderer::load(&dir).unwrap_or_else(|e| panic!("{e} (run scripts/fetch-pdfium.ps1)"))
+    })
 }
 
 fn have_pdf_printer() -> bool {
@@ -42,7 +47,7 @@ fn prints_every_page_and_follows_the_job() {
     let _ = std::fs::remove_file(&out);
 
     let job = print_pdf(
-        &renderer,
+        renderer,
         PDF_PRINTER,
         &sample_pdf(),
         &PrintOptions {
@@ -124,7 +129,7 @@ fn refuses_a_printer_that_saves_to_a_file_without_an_output() {
         return;
     }
     let error = print_pdf(
-        &renderer(),
+        renderer(),
         PDF_PRINTER,
         &sample_pdf(),
         &PrintOptions::default(),
