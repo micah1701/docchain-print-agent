@@ -28,6 +28,28 @@ const UPDATE_HINT: &str = "Doc Chain speaks another protocol version: update the
 const RESTARTED: &str = "The print agent stopped while sending this job to the printer. Check the printer, \
     then print again if no copies came out";
 
+/// Why a job's copies could not be fetched.
+enum Fetch {
+    /// Canceled or finished meanwhile: nothing to report.
+    Gone,
+    /// Another copy of this agent, with the same key, took it: nothing to report.
+    Claimed,
+    /// Report the job failed, saying why.
+    Failed(String),
+}
+
+impl From<ApiError> for Fetch {
+    fn from(error: ApiError) -> Self {
+        if error.status() == Some(404) {
+            Self::Gone
+        } else if error.is_claimed() {
+            Self::Claimed
+        } else {
+            Self::Failed(error.to_string())
+        }
+    }
+}
+
 pub struct Agent {
     config: Config,
     api: ApiClient,
@@ -251,8 +273,18 @@ impl Agent {
 
         let pdf = match self.fetch(id).await {
             Ok(pdf) => pdf,
-            Err(None) => return None,
-            Err(Some(detail)) => {
+            Err(Fetch::Gone) => return None,
+            Err(Fetch::Claimed) => {
+                tracing::warn!(
+                    "Job {id} is being printed by another copy of this agent, using the same key; \
+                     leaving it. Run one copy per key."
+                );
+                if let Err(e) = self.handled.lock().await.forget(id) {
+                    tracing::error!("Could not update the state directory for job {id}: {e}");
+                }
+                return None;
+            }
+            Err(Fetch::Failed(detail)) => {
                 self.fail(id, detail).await;
                 return None;
             }
@@ -282,28 +314,18 @@ impl Agent {
         }
     }
 
-    /// The job's stamped copies, checked against the server's hash. `Err(None)`:
-    /// the job is gone (canceled meanwhile), so there is nothing to report.
-    async fn fetch(&self, id: &str) -> Result<Vec<u8>, Option<String>> {
-        let gone = |e: &ApiError| e.status() == Some(404);
-        let content = self
-            .api
-            .content(id)
-            .await
-            .map_err(|e| if gone(&e) { None } else { Some(e.to_string()) })?;
+    /// The job's stamped copies, checked against the server's hash.
+    async fn fetch(&self, id: &str) -> Result<Vec<u8>, Fetch> {
+        let content = self.api.content(id).await.map_err(Fetch::from)?;
         let (pdf_path, sha256) = match content {
             JobContent::Managed {
                 pdf_path, sha256, ..
             } => (pdf_path, sha256),
-            JobContent::E2e { .. } => return Err(Some(E2E_NOT_YET.into())),
+            JobContent::E2e { .. } => return Err(Fetch::Failed(E2E_NOT_YET.into())),
         };
-        let pdf = self
-            .api
-            .bytes(&pdf_path)
-            .await
-            .map_err(|e| if gone(&e) { None } else { Some(e.to_string()) })?;
+        let pdf = self.api.bytes(&pdf_path).await.map_err(Fetch::from)?;
         if hex::encode(Sha256::digest(&pdf)) != sha256 {
-            return Err(Some(
+            return Err(Fetch::Failed(
                 "The copies did not match the server's hash; nothing was printed".into(),
             ));
         }

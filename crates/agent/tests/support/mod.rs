@@ -199,6 +199,10 @@ pub struct ApiState {
     pub printer_reports: Vec<Json>,
     /// (job ID, status report).
     pub statuses: Vec<(String, Json)>,
+    /// Jobs another copy of the agent holds: fetching them is refused with `job_claimed`.
+    pub claimed: Vec<String>,
+    /// The instance header of each content fetch.
+    pub instances: Vec<Option<String>>,
 }
 
 #[derive(Clone)]
@@ -329,9 +333,21 @@ async fn jobs(State(state): Api, headers: HeaderMap) -> Response {
 }
 
 async fn content(State(state): Api, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    let state = state.lock().unwrap();
+    let mut state = state.lock().unwrap();
     if let Err(r) = check(&state, &headers) {
         return r;
+    }
+    let instance = headers
+        .get("x-docchain-agent-instance")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    state.instances.push(instance);
+    if state.claimed.contains(&id) {
+        return (
+            StatusCode::CONFLICT,
+            axum::Json(json!({ "error": "Another copy of this print agent is printing this job", "code": "job_claimed" })),
+        )
+            .into_response();
     }
     match state.content.get(&id) {
         Some((content, _)) => axum::Json(content.clone()).into_response(),

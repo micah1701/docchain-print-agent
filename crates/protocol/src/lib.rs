@@ -12,6 +12,11 @@ use serde::{Deserialize, Serialize};
 pub const PROTOCOL_VERSION: u32 = 1;
 /// Request header carrying [`PROTOCOL_VERSION`].
 pub const PROTOCOL_HEADER: &str = "x-docchain-print-protocol";
+/// Request header naming this running copy of the agent, so the server gives
+/// each job to one copy even when two run with the same key.
+pub const INSTANCE_HEADER: &str = "x-docchain-agent-instance";
+/// `AgentProblem.code` when another copy of the agent holds the job: leave it, report nothing.
+pub const JOB_CLAIMED: &str = "job_claimed";
 /// Where the agent routes live, under the configured API URL.
 pub const ROUTE_PREFIX: &str = "/v1/agent";
 

@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use docchain_protocol::{
-    AgentKeyring, AgentProblem, JobContent, JobList, PROTOCOL_HEADER, PROTOCOL_VERSION,
-    ROUTE_PREFIX, ReportPrinters, StatusReport, Validate, routes,
+    AgentKeyring, AgentProblem, INSTANCE_HEADER, JOB_CLAIMED, JobContent, JobList, PROTOCOL_HEADER,
+    PROTOCOL_VERSION, ROUTE_PREFIX, ReportPrinters, StatusReport, Validate, routes,
 };
 use serde::de::DeserializeOwned;
 
@@ -30,12 +30,18 @@ impl ApiError {
             _ => None,
         }
     }
+
+    /// Another running copy of this agent, with the same key, holds the job.
+    pub fn is_claimed(&self) -> bool {
+        matches!(self, Self::Problem { status: 409, code: Some(code), .. } if code == JOB_CLAIMED)
+    }
 }
 
 pub struct ApiClient {
     http: reqwest::Client,
     base: String,
     key: String,
+    instance: Option<String>,
 }
 
 impl ApiClient {
@@ -49,7 +55,14 @@ impl ApiClient {
             http,
             base: format!("{}{ROUTE_PREFIX}", api_url.trim_end_matches('/')),
             key: key.to_owned(),
+            instance: None,
         })
+    }
+
+    /// Names this running copy of the agent on every request (see [`crate::state::instance_id`]).
+    pub fn with_instance(mut self, instance: String) -> Self {
+        self.instance = Some(instance);
+        self
     }
 
     fn request(
@@ -58,11 +71,16 @@ impl ApiClient {
         path: &str,
         timeout: Duration,
     ) -> reqwest::RequestBuilder {
-        self.http
+        let request = self
+            .http
             .request(method, format!("{}{path}", self.base))
             .bearer_auth(&self.key)
             .header(PROTOCOL_HEADER, PROTOCOL_VERSION.to_string())
-            .timeout(timeout)
+            .timeout(timeout);
+        match &self.instance {
+            Some(instance) => request.header(INSTANCE_HEADER, instance),
+            None => request,
+        }
     }
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, ApiError> {

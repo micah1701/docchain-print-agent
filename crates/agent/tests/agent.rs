@@ -45,7 +45,9 @@ fn agent(api: &FakeApi, printers: &[&FakePrinter], state: PathBuf) -> Arc<Agent>
     };
     let pdfium = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pdfium");
     let printing = Printing::new("Doc Chain", pdfium).unwrap();
-    let client = ApiClient::new(&config.api_url, &config.key).unwrap();
+    let client = ApiClient::new(&config.api_url, &config.key)
+        .unwrap()
+        .with_instance(docchain_print_agent::state::instance_id(&config.state_dir));
     Agent::new(config, client, printing, Duration::from_millis(50))
 }
 
@@ -173,6 +175,31 @@ async fn reports_a_printer_refusal() {
         detail.contains("0x040a") && detail.contains("Document format not supported"),
         "{detail}"
     );
+}
+
+#[tokio::test]
+async fn leaves_a_job_another_copy_of_the_agent_took() {
+    let api = FakeApi::start().await;
+    let printer = FakePrinter::start(&["application/pdf"]).await;
+    api.queue_managed("job-claimed", &printer.uri, sample_pdf(), None);
+    api.state.lock().unwrap().claimed.push("job-claimed".into());
+    let dir = state_dir("claimed");
+    let agent = agent(&api, &[&printer], dir.clone());
+
+    assert!(agent.process(&job(&api, "job-claimed")).await.is_none());
+    assert!(api.statuses("job-claimed").is_empty());
+    assert!(printer.jobs().is_empty());
+    let instance = std::fs::read_to_string(dir.join("instance-id")).unwrap();
+    assert_eq!(
+        api.state.lock().unwrap().instances,
+        vec![Some(instance.trim().to_owned())]
+    );
+    // Nothing reached the printer, so the job is not remembered: if the other
+    // copy lets it go, this one prints it rather than calling it interrupted.
+    assert_eq!(Handled::open(&dir).stage("job-claimed"), None);
+    api.state.lock().unwrap().claimed.clear();
+    assert!(agent.process(&job(&api, "job-claimed")).await.is_some());
+    assert_eq!(printer.jobs().len(), 1);
 }
 
 #[tokio::test]

@@ -292,7 +292,8 @@ async fn run(cli: Cli, log: LogBuffer) -> Result<()> {
                 pdfium_dir(config.pdfium_dir.clone().or(cli.pdfium_dir)),
             )
             .map_err(anyhow::Error::msg)?;
-            let api = ApiClient::new(&config.api_url, &config.key)?;
+            let api = ApiClient::new(&config.api_url, &config.key)?
+                .with_instance(docchain_print_agent::state::instance_id(&config.state_dir));
             tracing::info!(
                 "Doc Chain print agent {AGENT_VERSION}, reporting to {}",
                 config.api_url

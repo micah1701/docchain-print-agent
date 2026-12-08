@@ -1,7 +1,10 @@
 //! Every sample message in `contract/fixtures/v1` parses (or is refused) as
 //! Doc Chain says it should, and the schema's version and routes match ours.
 
-use docchain_protocol::{PROTOCOL_HEADER, PROTOCOL_VERSION, ROUTE_PREFIX, parse_message, routes};
+use docchain_protocol::{
+    INSTANCE_HEADER, JOB_CLAIMED, PROTOCOL_HEADER, PROTOCOL_VERSION, ROUTE_PREFIX, parse_message,
+    routes,
+};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -40,6 +43,9 @@ fn schema_matches_this_agent() {
     let meta = &schema["x-docchain"];
     assert_eq!(meta["protocolVersion"], PROTOCOL_VERSION);
     assert_eq!(meta["protocolHeader"], PROTOCOL_HEADER);
+    assert_eq!(meta["instanceHeader"], INSTANCE_HEADER);
+    let description = schema["description"].as_str().unwrap();
+    assert!(description.contains(JOB_CLAIMED), "{description}");
     assert_eq!(meta["routePrefix"], ROUTE_PREFIX);
     let route = |name: &str| -> String {
         let found = meta["routes"]

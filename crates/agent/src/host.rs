@@ -53,7 +53,9 @@ impl Host {
         std::fs::create_dir_all(&config.state_dir)
             .map_err(|e| format!("Could not create {}: {e}", config.state_dir.display()))?;
         let printing = Printing::new(&config.user_name, pdfium_dir(self.pdfium_dir.clone()))?;
-        let api = ApiClient::new(&config.api_url, &config.key).map_err(|e| e.to_string())?;
+        let api = ApiClient::new(&config.api_url, &config.key)
+            .map_err(|e| e.to_string())?
+            .with_instance(crate::state::instance_id(&config.state_dir));
         tracing::info!("Reporting to {}", config.api_url);
         Ok(Agent::with_board(
             config,

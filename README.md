@@ -132,6 +132,13 @@ started. A job is written there before anything reaches the printer, so a
 restart never prints a controlled copy twice. A job that was mid-print when
 the agent stopped is reported as failed ("check the printer, then print again").
 
+It also holds `instance-id`, this copy's name, sent with every request as
+`x-docchain-agent-instance`. Doc Chain gives each job to the copy that
+fetches it first. If two copies run with the same key (an old one left
+running, say), the other one logs that and leaves the job alone instead of
+printing it a second time. Doc Chain's Print agents page warns when two
+copies report at once. Run one copy per key.
+
 ## Layout
 
 | Crate             | What                                                                                 |

@@ -2,10 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:docchain:print-protocol:v1",
   "title": "Doc Chain print protocol, version 1",
-  "description": "Generated from @docchain/print-protocol; do not edit. Every request carries `Authorization: Bearer <print agent API key>` and the protocol header; a server that speaks another version answers 426 with AgentProblem code `protocol_version`.",
+  "description": "Generated from @docchain/print-protocol; do not edit. Every request carries `Authorization: Bearer <print agent API key>` and the protocol header; a server that speaks another version answers 426 with AgentProblem code `protocol_version`. Agents should also send the instance header, an ID (letters, digits and hyphens, at most 64) kept across restarts: the server gives each job to the instance that first fetches it, and answers the others 409 with AgentProblem code `job_claimed`, meaning leave the job and report nothing.",
   "x-docchain": {
     "protocolVersion": 1,
     "protocolHeader": "x-docchain-print-protocol",
+    "instanceHeader": "x-docchain-agent-instance",
     "routePrefix": "/v1/agent",
     "routes": [
       {
