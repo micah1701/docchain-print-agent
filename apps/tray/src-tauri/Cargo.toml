@@ -1,0 +1,28 @@
+[package]
+name = "docchain-print-tray"
+description = "The print agent's tray app: status, log and (as administrator) settings, over the service's control pipe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "docchain_print_tray"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+docchain-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+docchain-winsys.workspace = true
+tauri-plugin-single-instance = "2"
+
+[lints]
+workspace = true

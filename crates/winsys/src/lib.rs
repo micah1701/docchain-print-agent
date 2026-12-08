@@ -1,7 +1,8 @@
 //! Windows system calls for the agent's service: protecting the API key
 //! with DPAPI, locking down the settings folder, creating the control pipe
 //! with a security descriptor, and telling whether a caller is an
-//! administrator. With `crates/spooler/src/win.rs`, the only `unsafe` code.
+//! administrator, and starting a program elevated (the tray's settings
+//! window). With `crates/spooler/src/win.rs`, the only `unsafe` code.
 #![cfg(windows)]
 #![allow(unsafe_code)]
 
@@ -31,6 +32,8 @@ use windows::Win32::System::Pipes::ImpersonateNamedPipeClient;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken,
 };
+use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{BOOL, PCWSTR};
 
 fn wide(s: &str) -> Vec<u16> {
@@ -247,6 +250,30 @@ pub fn client_is_admin(pipe: &NamedPipeServer) -> bool {
     let checked =
         unsafe { CheckTokenMembership(Some(token.0), PSID(sid.as_mut_ptr().cast()), &mut member) };
     checked.is_ok() && member.as_bool()
+}
+
+/// Starts `exe` with `args` as administrator, through the UAC prompt.
+/// `Ok(false)` when the person declines the prompt.
+pub fn run_elevated(exe: &Path, args: &str) -> std::io::Result<bool> {
+    const ERROR_CANCELLED: i32 = 1223;
+    let file = wide(&exe.to_string_lossy());
+    let params = wide(args);
+    let verb = wide("runas");
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: the strings outlive the call, and the struct's size is set.
+    match unsafe { ShellExecuteExW(&mut info) } {
+        Ok(()) => Ok(true),
+        Err(e) if e.code().0 == (0x8007_0000u32 as i32 | ERROR_CANCELLED) => Ok(false),
+        Err(e) => Err(std::io::Error::other(e)),
+    }
 }
 
 /// Whether this process runs elevated (as an administrator past UAC).

@@ -69,6 +69,32 @@ say.
 `docchain-print-agent serve --dir <folder>` runs the same work in a console,
 for development.
 
+### The tray app
+
+`docchain-print-tray.exe` puts the agent in the notification area. Its icon
+shows the service's state (green online, amber trouble or not set up, red
+stopped or not running), and its tooltip says why. Clicking it opens a
+window with:
+
+- **Status:** Doc Chain's address and last answer, the printers as reported,
+  and the latest jobs.
+- **Log:** the service's recent log, following live.
+- **Settings:** the current settings, read-only.
+
+The tray runs as the signed-in user and changes nothing. **Change
+settings…** (or **Set up**) starts a second copy with `--settings` as
+administrator, through UAC. That window edits the address, replaces the key
+(never shown, only its prefix), adds and removes printers (network IPP
+addresses, or installed Windows printers from a list), tests the connection
+and checks a printer. Saving restarts the agent with the new settings.
+Closing the main window hides it to the tray. **Close the tray icon** ends
+the tray app only: the service keeps printing. `--hidden` starts it without
+the window.
+
+To build it, run `pnpm install` then `pnpm tauri build` in `apps/tray`
+(Node.js 24, pnpm 10). That gives `target/release/docchain-print-tray.exe`.
+`pnpm tauri dev` runs it with live reload.
+
 ### In the foreground, from a file
 
 ```powershell
@@ -148,9 +174,10 @@ copies report at once. Run one copy per key.
 | `crates/raster`   | PWG raster and URF encoders                                                          |
 | `crates/render`   | PDF pages to bitmaps and raster with pdfium                                          |
 | `crates/spooler`  | Windows printers: list, print through GDI, follow jobs                               |
-| `crates/winsys`   | DPAPI, folder permissions, the control pipe's security, admin checks                 |
+| `crates/winsys`   | DPAPI, folder permissions, the control pipe's security, admin checks, elevation      |
 | `crates/ipc`      | The control pipe's messages and client, shared with the tray app                     |
 | `crates/agent`    | Config, Doc Chain client, the poll loop, printing, the service, and the CLI          |
+| `apps/tray`       | The tray app: React + Vite UI, and `src-tauri` (Tauri 2) speaking to the service     |
 
 `unsafe` code is only in `crates/spooler/src/win.rs` and `crates/winsys`.
 

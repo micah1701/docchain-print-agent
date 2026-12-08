@@ -13,7 +13,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo run -p docchain-print-agent -- probe ipp://<printer>/ipp/print   # read-only
 cargo run -p docchain-print-agent -- printers                          # Windows printers
+cd apps/tray && pnpm install && pnpm test && pnpm typecheck           # tray UI
+cd apps/tray && pnpm tauri dev                                         # tray app, live reload
+cd apps/tray && pnpm tauri build    # target/release/docchain-print-tray.exe (UI embedded)
 ```
+
+A plain `cargo build` of the tray loads its UI from the Vite dev server
+(`pnpm dev`); only `pnpm tauri build` embeds `apps/tray/dist`.
 
 ## Rules
 
@@ -37,9 +43,16 @@ cargo run -p docchain-print-agent -- printers                          # Windows
    connection test) or changes settings is administrator-only (`control.rs`).
 9. Test the Windows path with "Microsoft Print to PDF" and `--output` (no
    paper), never a real queue without Micah's go-ahead (rule 5).
+10. The tray app only talks to the service over the control pipe. It never
+    reads `%ProgramData%\DocChain\PrintAgent` or the key itself. Changes go
+    through its settings window, which runs elevated (`--settings`, started
+    with UAC by `winsys::run_elevated`). The tray itself never runs elevated.
+11. Keep `@tauri-apps/api` and `@tauri-apps/cli` on the same minor version as
+    the `tauri` crate (the CLI refuses to build otherwise).
 
 ## Plan
 
 Phases (from Doc Chain backlog PRN-4): 1 headless core (done), 2 Windows
-spooler for `queue` connections (done), 3 Windows service + Tauri tray app (in progress: service done), 4 MSI,
+spooler for `queue` connections (done), 3 Windows service + Tauri tray app (in progress: service and tray done;
+discovery, test print and autostart next), 4 MSI,
 signing, updater. Later: macOS/Linux (PRN-5), end-to-end orgs (PRN-6).
