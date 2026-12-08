@@ -1,6 +1,5 @@
 //! The agent's configuration: a JSON file, compatible with the TypeScript
-//! agent's `agent.json` (unknown fields such as `discoverQueues` are
-//! ignored). The API key may come from the file or, better, from the
+//! agent's `agent.json`. The API key may come from the file or, better, from the
 //! `DOCCHAIN_AGENT_KEY` environment variable.
 
 use std::path::{Path, PathBuf};
@@ -22,6 +21,8 @@ struct File {
     #[serde(default = "default_user_name")]
     user_name: String,
     pdfium_dir: Option<PathBuf>,
+    #[serde(default)]
+    discover_queues: bool,
 }
 
 fn default_state_dir() -> PathBuf {
@@ -59,6 +60,9 @@ pub struct Config {
     pub user_name: String,
     /// Where pdfium.dll is; by default beside the executable.
     pub pdfium_dir: Option<PathBuf>,
+    /// Also report every printer installed on this computer, so they can be
+    /// added in Doc Chain without listing them here.
+    pub discover_queues: bool,
 }
 
 impl Config {
@@ -141,6 +145,7 @@ pub fn parse(text: &str, env: &Env) -> Result<Config, String> {
         watch_minutes: file.watch_minutes,
         user_name: file.user_name,
         pdfium_dir: file.pdfium_dir,
+        discover_queues: file.discover_queues,
     })
 }
 
@@ -201,6 +206,7 @@ mod tests {
         .unwrap();
         assert_eq!(config.printers.len(), 2);
         assert!(config.printers[1].color);
+        assert!(config.discover_queues);
         let found = config
             .printer(&PrinterConnection::Ipp {
                 uri: "ipp://10.0.4.21/ipp/print".into(),

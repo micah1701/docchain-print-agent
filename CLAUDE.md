@@ -12,6 +12,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo run -p docchain-print-agent -- probe ipp://<printer>/ipp/print   # read-only
+cargo run -p docchain-print-agent -- printers                          # Windows printers
 ```
 
 ## Rules
@@ -28,9 +29,14 @@ cargo run -p docchain-print-agent -- probe ipp://<printer>/ipp/print   # read-on
    Micah's go-ahead: it uses paper. `probe` is read-only and fine.
 6. pdfium binds once per process: share the renderer (`printing.rs`), never
    call `Renderer::load` twice.
+7. `unsafe` code lives only in `crates/spooler/src/win.rs` (the workspace
+   denies it elsewhere). Keep each block small, with a `SAFETY:` comment, and
+   every Win32 handle behind a guard that releases it on drop.
+8. Test the Windows path with "Microsoft Print to PDF" and `--output` (no
+   paper), never a real queue without Micah's go-ahead (rule 5).
 
 ## Plan
 
 Phases (from Doc Chain backlog PRN-4): 1 headless core (done), 2 Windows
-spooler for `queue` connections, 3 Windows service + Tauri tray app, 4 MSI,
+spooler for `queue` connections (done), 3 Windows service + Tauri tray app, 4 MSI,
 signing, updater. Later: macOS/Linux (PRN-5), end-to-end orgs (PRN-6).

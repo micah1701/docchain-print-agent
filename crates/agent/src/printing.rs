@@ -1,5 +1,9 @@
-//! Getting a PDF onto paper: ask the printer what it takes, render raster
-//! pages when it does not take PDF, send the job, and follow it.
+//! Getting a PDF onto paper, and following the job.
+//!
+//! - `ipp` connections: ask the printer what it takes, render raster pages
+//!   when it does not take PDF, and send the job over IPP.
+//! - `queue` connections: a printer installed in Windows, printed through
+//!   the spooler (pdfium draws each page with the printer's own driver).
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -10,20 +14,45 @@ use docchain_ipp::{
 use docchain_protocol::{AgentPrinter, PrinterConnection, PrinterState};
 use docchain_raster::Channels;
 use docchain_render::{RasterFormat, Renderer};
+use docchain_spooler::{JobState, QueueInfo, QueueState};
 
 use crate::config::PrinterConfig;
 
-/// Until the Windows spooler arrives (phase 2).
-pub const QUEUE_NOT_YET: &str = "This version of the print agent prints only to ipp:// addresses; Windows printers come in a later version";
-
-/// A job the printer accepted, to follow until it finishes.
+/// A job the printer or the spooler accepted, to follow until it finishes.
 #[derive(Debug, Clone)]
-pub struct Sent {
-    pub uri: String,
-    pub insecure: bool,
-    pub job_id: i32,
-    pub format: DocumentFormat,
+pub enum Sent {
+    Ipp {
+        uri: String,
+        insecure: bool,
+        job_id: i32,
+        format: DocumentFormat,
+    },
+    Queue {
+        name: String,
+        job_id: u32,
+    },
 }
+
+impl Sent {
+    /// The printer's (or spooler's) job number, as reported to Doc Chain.
+    pub fn job_id(&self) -> String {
+        match self {
+            Self::Ipp { job_id, .. } => job_id.to_string(),
+            Self::Queue { job_id, .. } => job_id.to_string(),
+        }
+    }
+
+    /// How the job went out, for the log.
+    pub fn how(&self) -> String {
+        match self {
+            Self::Ipp { format, .. } => format!("sent as {format}"),
+            Self::Queue { name, .. } => format!("spooled to the Windows printer {name:?}"),
+        }
+    }
+}
+
+/// What a canceled spooler job reports.
+pub const DELETED_FROM_QUEUE: &str = "The job was deleted from the Windows print queue";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -86,12 +115,14 @@ impl Printing {
         pdf: Vec<u8>,
         title: &str,
     ) -> Result<Sent, String> {
+        let color = settings.is_some_and(|s| s.color);
         let uri = match connection {
             PrinterConnection::Ipp { uri } => uri.clone(),
-            PrinterConnection::Queue { .. } => return Err(QUEUE_NOT_YET.into()),
+            PrinterConnection::Queue { name } => {
+                return self.spool(name, pdf, title, color, None).await;
+            }
         };
         let insecure = settings.is_some_and(|s| s.accept_invalid_certs);
-        let color = settings.is_some_and(|s| s.color);
         let format = self.capabilities(&uri, insecure).await?.choose(color)?;
         let document = match format {
             DocumentFormat::Pdf => pdf,
@@ -120,7 +151,7 @@ impl Printing {
             .print_job(&uri, format.mime_type(), title, document)
             .await
             .map_err(|e| e.to_string())?;
-        Ok(Sent {
+        Ok(Sent::Ipp {
             uri,
             insecure,
             job_id: printed.job_id,
@@ -128,11 +159,64 @@ impl Printing {
         })
     }
 
+    /// Prints `pdf` on the Windows printer `name`; `output` saves to that file
+    /// instead (for printers such as "Microsoft Print to PDF").
+    pub async fn spool(
+        &self,
+        name: &str,
+        pdf: Vec<u8>,
+        title: &str,
+        color: bool,
+        output: Option<PathBuf>,
+    ) -> Result<Sent, String> {
+        let renderer = self.renderer()?;
+        let (name, title) = (name.to_owned(), title.to_owned());
+        tracing::info!("Spooling {} bytes of PDF to {name:?}", pdf.len());
+        tokio::task::spawn_blocking(move || {
+            let options = docchain_spooler::PrintOptions {
+                title: &title,
+                color,
+                output: output.as_deref(),
+            };
+            docchain_spooler::print_pdf(&renderer, &name, &pdf, &options)
+                .map(|job_id| Sent::Queue { name, job_id })
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("Printing stopped: {e}"))?
+    }
+
     /// How a sent job is going.
     pub async fn check(&self, sent: &Sent) -> Result<Outcome, String> {
+        let (uri, insecure, job_id) = match sent {
+            Sent::Ipp {
+                uri,
+                insecure,
+                job_id,
+                ..
+            } => (uri, *insecure, *job_id),
+            Sent::Queue { name, job_id } => {
+                let (name, job_id) = (name.clone(), *job_id);
+                let state =
+                    tokio::task::spawn_blocking(move || docchain_spooler::job(&name, job_id))
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .map_err(|e| e.to_string())?;
+                return Ok(match state {
+                    JobState::Printed | JobState::Gone => Outcome::Printed,
+                    JobState::Canceled => Outcome::Failed(DELETED_FROM_QUEUE.into()),
+                    JobState::Pending { problem } => {
+                        if let Some(problem) = problem {
+                            tracing::warn!("Spooler job {job_id} is waiting: {problem}");
+                        }
+                        Outcome::Pending
+                    }
+                });
+            }
+        };
         let state = self
-            .client(sent.insecure)
-            .job_state(&sent.uri, sent.job_id)
+            .client(insecure)
+            .job_state(uri, job_id)
             .await
             .map_err(|e| e.to_string())?;
         Ok(match state {
@@ -151,6 +235,17 @@ impl Printing {
             make_model: None,
             state: PrinterState::Unknown,
         };
+        if let PrinterConnection::Queue { name } = &printer.connection {
+            let name = name.clone();
+            match tokio::task::spawn_blocking(move || docchain_spooler::printer(&name)).await {
+                Ok(Ok(queue)) => {
+                    report.make_model = queue.driver.map(|d| d.chars().take(200).collect());
+                    report.state = queue_state(queue.state);
+                }
+                Ok(Err(e)) => tracing::warn!("{}: {e}", printer.name),
+                Err(e) => tracing::warn!("{}: {e}", printer.name),
+            }
+        }
         if let PrinterConnection::Ipp { uri } = &printer.connection {
             let asked = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
@@ -177,4 +272,49 @@ impl Printing {
         }
         report
     }
+}
+
+fn queue_state(state: QueueState) -> PrinterState {
+    match state {
+        QueueState::Idle => PrinterState::Idle,
+        QueueState::Processing => PrinterState::Processing,
+        QueueState::Stopped => PrinterState::Stopped,
+    }
+}
+
+/// The computer's own printers to report when `discoverQueues` is on, leaving
+/// out those already configured and those that save to a file.
+pub async fn discover_queues(configured: &[PrinterConfig]) -> Vec<AgentPrinter> {
+    let found = match tokio::task::spawn_blocking(docchain_spooler::printers).await {
+        Ok(Ok(found)) => found,
+        Ok(Err(e)) => {
+            tracing::warn!("Could not list this computer's printers: {e}");
+            return Vec::new();
+        }
+        Err(e) => {
+            tracing::warn!("Could not list this computer's printers: {e}");
+            return Vec::new();
+        }
+    };
+    found
+        .into_iter()
+        .filter(|q| {
+            !q.port
+                .as_deref()
+                .is_some_and(docchain_spooler::prints_to_file)
+        })
+        .filter(|q| {
+            !configured.iter().any(
+                |p| matches!(&p.connection, PrinterConnection::Queue { name } if name == &q.name),
+            )
+        })
+        .map(|q: QueueInfo| AgentPrinter {
+            connection: PrinterConnection::Queue {
+                name: q.name.clone(),
+            },
+            name: q.name.chars().take(200).collect(),
+            make_model: q.driver.map(|d| d.chars().take(200).collect()),
+            state: queue_state(q.state),
+        })
+        .collect()
 }

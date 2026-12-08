@@ -202,7 +202,7 @@ impl FakeApi {
         }
     }
 
-    /// Queues a managed job for a printer; `sha256` overrides the PDF's real hash.
+    /// Queues a managed job for a printer (see [`job`]); `sha256` overrides the PDF's real hash.
     pub fn queue_managed(&self, job_id: &str, uri: &str, pdf: Vec<u8>, sha256: Option<&str>) {
         use sha2::Digest;
         let hash = sha256.map_or_else(|| hex::encode(sha2::Sha256::digest(&pdf)), str::to_owned);
@@ -236,10 +236,16 @@ impl FakeApi {
     }
 }
 
-pub fn job(job_id: &str, uri: &str, mode: &str) -> Json {
+/// A queued job for `target`: an ipp:// address, or else a Windows printer name.
+pub fn job(job_id: &str, target: &str, mode: &str) -> Json {
+    let connection = if target.starts_with("ipp://") || target.starts_with("ipps://") {
+        json!({ "kind": "ipp", "uri": target })
+    } else {
+        json!({ "kind": "queue", "name": target })
+    };
     json!({
         "jobId": job_id, "printerId": "printer-1",
-        "connection": { "kind": "ipp", "uri": uri },
+        "connection": connection,
         "mode": mode, "copies": 1, "pageCount": 2, "queuedAt": "2026-12-08T14:30:00.000Z"
     })
 }
@@ -343,38 +349,4 @@ async fn keyring(State(state): Api, headers: HeaderMap) -> Response {
     axum::Json(json!({ "mode": state.mode, "userId": "agent-user", "key": null })).into_response()
 }
 
-/// A two-page letter PDF with a black square at the top left of page 1.
-pub fn sample_pdf() -> Vec<u8> {
-    let content = "0 g 0 720 72 72 re f";
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>".to_string(),
-        format!(
-            "<< /Length {} >>\nstream\n{content}\nendstream",
-            content.len()
-        ),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_string(),
-    ];
-    let mut pdf = b"%PDF-1.7\n".to_vec();
-    let mut offsets = Vec::new();
-    for (i, object) in objects.iter().enumerate() {
-        offsets.push(pdf.len());
-        pdf.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
-    }
-    let xref = pdf.len();
-    pdf.extend_from_slice(
-        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
-    );
-    for offset in offsets {
-        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
-    }
-    pdf.extend_from_slice(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-            objects.len() + 1
-        )
-        .as_bytes(),
-    );
-    pdf
-}
+pub use docchain_render::testing::sample_pdf;

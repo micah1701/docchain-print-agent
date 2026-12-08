@@ -41,6 +41,7 @@ fn agent(api: &FakeApi, printers: &[&FakePrinter], state: PathBuf) -> Arc<Agent>
         watch_minutes: 1,
         user_name: "Doc Chain".into(),
         pdfium_dir: None,
+        discover_queues: false,
     };
     let pdfium = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pdfium");
     let printing = Printing::new("Doc Chain", pdfium).unwrap();
@@ -231,4 +232,53 @@ async fn a_canceled_job_is_left_alone() {
     assert!(agent.process(&listed).await.is_none());
     assert!(printer.jobs().is_empty());
     assert!(api.statuses("job-gone").is_empty());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn fails_a_job_for_a_windows_printer_that_is_not_installed() {
+    if let Err(e) = docchain_spooler::printers() {
+        eprintln!("skipped: the printers could not be listed: {e}");
+        return;
+    }
+    let api = FakeApi::start().await;
+    api.queue_managed(
+        "job-noqueue",
+        "No such printer, Doc Chain test",
+        sample_pdf(),
+        None,
+    );
+    let agent = agent(&api, &[], state_dir("noqueue"));
+
+    assert!(agent.process(&job(&api, "job-noqueue")).await.is_none());
+    let statuses = api.statuses("job-noqueue");
+    assert_eq!(statuses[0]["status"], "failed");
+    let detail = statuses[0]["detail"].as_str().unwrap();
+    assert!(detail.contains("There is no printer named"), "{detail}");
+}
+
+/// Reaches the real spooler without printing: the PDF printer saves to a file,
+/// which the agent refuses before starting a document.
+#[cfg(windows)]
+#[tokio::test]
+async fn refuses_a_windows_printer_that_saves_to_a_file() {
+    let name = "Microsoft Print to PDF";
+    let installed = docchain_spooler::printer(name)
+        .ok()
+        .and_then(|q| q.port)
+        .is_some_and(|port| docchain_spooler::prints_to_file(&port));
+    if !installed {
+        eprintln!("skipped: {name:?} is not installed on a file port");
+        return;
+    }
+    let api = FakeApi::start().await;
+    api.queue_managed("job-file", name, sample_pdf(), None);
+    let agent = agent(&api, &[], state_dir("file"));
+
+    assert!(agent.process(&job(&api, "job-file")).await.is_none());
+    let detail = api.statuses("job-file")[0]["detail"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(detail.contains("does not print on paper"), "{detail}");
 }

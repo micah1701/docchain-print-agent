@@ -13,6 +13,7 @@ docchain-protocol = { path = "crates/protocol" }
 docchain-ipp = { path = "crates/ipp" }
 docchain-raster = { path = "crates/raster" }
 docchain-render = { path = "crates/render" }
+docchain-spooler = { path = "crates/spooler" }
 
 anyhow = "1"
 axum = "0.8"
@@ -29,7 +30,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# "deny", not "forbid": the spooler's Win32 module allows it, and nothing else.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

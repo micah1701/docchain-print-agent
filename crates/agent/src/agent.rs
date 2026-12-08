@@ -11,7 +11,7 @@ use tokio::task::JoinSet;
 
 use crate::client::{ApiClient, ApiError};
 use crate::config::Config;
-use crate::printing::{Outcome, Printing, Sent};
+use crate::printing::{Outcome, Printing, Sent, discover_queues};
 use crate::state::{Handled, Stage};
 use crate::time::now_iso;
 
@@ -127,6 +127,10 @@ impl Agent {
         for printer in &self.config.printers {
             printers.push(self.printing.describe(printer).await);
         }
+        if self.config.discover_queues {
+            printers.extend(discover_queues(&self.config.printers).await);
+            printers.truncate(500);
+        }
         self.api
             .report_printers(&ReportPrinters {
                 agent_version: AGENT_VERSION.into(),
@@ -227,11 +231,8 @@ impl Agent {
             .await
         {
             Ok(sent) => {
-                tracing::info!("Job {id} is printer job {} ({})", sent.job_id, sent.format);
-                if self
-                    .tell(id, Status::Sent, None, Some(sent.job_id.to_string()))
-                    .await
-                {
+                tracing::info!("Job {id} is printer job {}, {}", sent.job_id(), sent.how());
+                if self.tell(id, Status::Sent, None, Some(sent.job_id())).await {
                     self.mark(id, Stage::Reported).await;
                 }
                 Some(sent)

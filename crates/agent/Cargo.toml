@@ -17,6 +17,7 @@ docchain-ipp.workspace = true
 docchain-protocol.workspace = true
 docchain-raster.workspace = true
 docchain-render.workspace = true
+docchain-spooler.workspace = true
 hex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -29,6 +30,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+docchain-spooler.workspace = true
 serde_json.workspace = true
 
 [lints]

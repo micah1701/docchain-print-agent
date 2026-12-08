@@ -7,8 +7,10 @@
       "connection": { "kind": "ipp", "uri": "ipps://qc-printer.local/ipp/print" },
       "acceptInvalidCerts": true,
       "color": true
-    }
+    },
+    { "name": "Shipping", "connection": { "kind": "queue", "name": "Brother HL-L2350DW" } }
   ],
+  "discoverQueues": false,
   "stateDir": "./state",
   "watchMinutes": 30,
   "userName": "Doc Chain"

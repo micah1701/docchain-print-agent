@@ -37,9 +37,12 @@ enum Command {
         #[arg(long, short, env = "PRINT_AGENT_CONFIG", default_value = "agent.json")]
         config: PathBuf,
     },
-    /// Ask an IPP printer what it takes, and say how the agent would print to it.
+    /// List the printers installed on this computer (for `queue` connections).
+    Printers,
+    /// Ask a printer about itself and say how the agent would print to it:
+    /// an ipp:// or ipps:// address, or the name of a printer on this computer.
     Probe {
-        uri: String,
+        printer: String,
         /// Accept a self-signed certificate (ipps://).
         #[arg(long)]
         insecure: bool,
@@ -47,14 +50,19 @@ enum Command {
         #[arg(long)]
         color: bool,
     },
-    /// Print a local PDF to an IPP printer the way the agent prints jobs.
+    /// Print a local PDF the way the agent prints jobs: to an ipp:// or
+    /// ipps:// address, or to a printer on this computer by name.
     PrintFile {
-        uri: String,
+        printer: String,
         pdf: PathBuf,
         #[arg(long)]
         insecure: bool,
         #[arg(long)]
         color: bool,
+        /// For a printer on this computer: save to this file instead of
+        /// printing (needed by "Microsoft Print to PDF").
+        #[arg(long)]
+        output: Option<PathBuf>,
     },
     /// Render a PDF to a PWG raster or URF file, to inspect what a printer would get.
     Convert {
@@ -75,12 +83,19 @@ enum Kind {
     Urf,
 }
 
+fn is_ipp(printer: &str) -> bool {
+    let lower = printer.to_ascii_lowercase();
+    lower.starts_with("ipp://") || lower.starts_with("ipps://")
+}
+
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .with_target(false)
+        // No color codes in log files or the service's output.
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .init();
     let cli = Cli::parse();
     let runtime = tokio::runtime::Runtime::new().expect("a Tokio runtime");
@@ -122,11 +137,48 @@ async fn run(cli: Cli) -> Result<()> {
             tracing::info!("Stopped");
             Ok(())
         }
+        Command::Printers => {
+            let printers = docchain_spooler::printers()?;
+            if printers.is_empty() {
+                println!("No printers are installed on this computer");
+            }
+            for q in printers {
+                println!("{}", q.name);
+                println!("    driver: {}", q.driver.as_deref().unwrap_or("(unknown)"));
+                println!("    port:   {}", q.port.as_deref().unwrap_or("(unknown)"));
+                println!("    state:  {:?}", q.state);
+            }
+            println!();
+            println!("Use a name in agent.json as {{\"kind\": \"queue\", \"name\": \"...\"}}");
+            Ok(())
+        }
         Command::Probe {
-            uri,
+            printer,
             insecure,
             color,
         } => {
+            if !is_ipp(&printer) {
+                let q = docchain_spooler::printer(&printer)?;
+                println!("Printer:  {} (on this computer)", q.name);
+                println!("Driver:   {}", q.driver.as_deref().unwrap_or("(unknown)"));
+                println!("Port:     {}", q.port.as_deref().unwrap_or("(unknown)"));
+                println!("State:    {:?}", q.state);
+                if q.port
+                    .as_deref()
+                    .is_some_and(docchain_spooler::prints_to_file)
+                {
+                    println!(
+                        "It saves to a file instead of printing, so the agent cannot use it for jobs"
+                    );
+                } else {
+                    println!(
+                        "The agent would draw each page with this printer's driver ({})",
+                        if color { "color" } else { "grayscale" }
+                    );
+                }
+                return Ok(());
+            }
+            let uri = printer;
             let printing = Printing::new("Doc Chain", pdfium).map_err(anyhow::Error::msg)?;
             let caps = printing
                 .capabilities(&uri, insecure)
@@ -156,31 +208,37 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::PrintFile {
-            uri,
+            printer,
             pdf,
             insecure,
             color,
+            output,
         } => {
             let bytes =
                 std::fs::read(&pdf).with_context(|| format!("Could not read {}", pdf.display()))?;
             let printing = Printing::new("Doc Chain", pdfium).map_err(anyhow::Error::msg)?;
-            let connection = PrinterConnection::Ipp { uri };
-            let settings = PrinterConfig {
-                name: "test".into(),
-                connection: connection.clone(),
-                accept_invalid_certs: insecure,
-                color,
-            };
             let title = pdf.file_name().map_or("Doc Chain test".into(), |n| {
                 n.to_string_lossy().into_owned()
             });
-            let sent = printing
-                .print(&connection, Some(&settings), bytes, &title)
-                .await
-                .map_err(anyhow::Error::msg)?;
+            let sent = if is_ipp(&printer) {
+                let connection = PrinterConnection::Ipp { uri: printer };
+                let settings = PrinterConfig {
+                    name: "test".into(),
+                    connection: connection.clone(),
+                    accept_invalid_certs: insecure,
+                    color,
+                };
+                printing
+                    .print(&connection, Some(&settings), bytes, &title)
+                    .await
+            } else {
+                printing.spool(&printer, bytes, &title, color, output).await
+            }
+            .map_err(anyhow::Error::msg)?;
             println!(
-                "Sent as {} (printer job {}); waiting for it to finish",
-                sent.format, sent.job_id
+                "Printer job {}, {}; waiting for it to finish",
+                sent.job_id(),
+                sent.how()
             );
             for _ in 0..120 {
                 match printing.check(&sent).await.map_err(anyhow::Error::msg)? {
