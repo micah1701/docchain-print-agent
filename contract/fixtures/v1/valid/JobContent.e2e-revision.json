@@ -1,0 +1,30 @@
+{
+  "mode": "e2e",
+  "jobId": "7e6d5c4b-3a2f-4e1d-9c0b-8a7f6e5d4c3b",
+  "tenantId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+  "document": {
+    "number": "SOP-0042",
+    "title": "Incoming inspection",
+    "revision": 3,
+    "renderId": ""
+  },
+  "source": {
+    "kind": "revision",
+    "fileId": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+  },
+  "copies": [
+    {
+      "copyId": "CC-7Q2M-K4",
+      "number": 1,
+      "of": 2,
+      "pageCodes": ["P7Q2MK4A1", "P7Q2MK4A2"]
+    },
+    {
+      "copyId": "CC-7Q2M-K5",
+      "number": 2,
+      "of": 2,
+      "pageCodes": ["P7Q2MK5A1", "P7Q2MK5A2"]
+    }
+  ],
+  "printedAt": "2026-12-08T14:30:00.000Z"
+}

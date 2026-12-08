@@ -1,0 +1,15 @@
+[package]
+name = "docchain-render"
+description = "PDF pages to pixels with pdfium"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+docchain-raster.workspace = true
+pdfium-render.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,26 @@
+//! The Doc Chain print agent, as a library: the binary in `main.rs`, the
+//! Windows service (later) and the tests drive it.
+
+pub mod agent;
+pub mod client;
+pub mod config;
+pub mod printing;
+pub mod state;
+pub mod time;
+
+use std::path::PathBuf;
+
+/// Where pdfium.dll is: the configured directory, else beside the executable,
+/// else `pdfium/` under the current directory (a development checkout).
+pub fn pdfium_dir(configured: Option<PathBuf>) -> PathBuf {
+    if let Some(dir) = configured {
+        return dir;
+    }
+    let beside_exe = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from));
+    if let Some(dir) = beside_exe.filter(|d| d.join("pdfium.dll").exists()) {
+        return dir;
+    }
+    PathBuf::from("pdfium")
+}

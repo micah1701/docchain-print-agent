@@ -1,0 +1,12 @@
+{
+  "jobId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  "printerId": "3c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f",
+  "connection": {
+    "kind": "queue",
+    "name": "Lab HP LaserJet"
+  },
+  "mode": "managed",
+  "copies": 1,
+  "pageCount": 12,
+  "queuedAt": "2026-12-08T14:31:05.250+01:00"
+}

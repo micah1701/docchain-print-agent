@@ -1,0 +1,10 @@
+[package]
+name = "docchain-raster"
+description = "PWG raster (PWG 5102.4) and Apple raster (URF) encoders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

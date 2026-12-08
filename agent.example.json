@@ -1,0 +1,15 @@
+{
+  "apiUrl": "https://docchain.example.com/api",
+  "printers": [
+    { "name": "Front office HP", "connection": { "kind": "ipp", "uri": "ipp://10.0.0.169/ipp/print" } },
+    {
+      "name": "QC lab",
+      "connection": { "kind": "ipp", "uri": "ipps://qc-printer.local/ipp/print" },
+      "acceptInvalidCerts": true,
+      "color": true
+    }
+  ],
+  "stateDir": "./state",
+  "watchMinutes": 30,
+  "userName": "Doc Chain"
+}

@@ -1,0 +1,753 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:docchain:print-protocol:v1",
+  "title": "Doc Chain print protocol, version 1",
+  "description": "Generated from @docchain/print-protocol; do not edit. Every request carries `Authorization: Bearer <print agent API key>` and the protocol header; a server that speaks another version answers 426 with AgentProblem code `protocol_version`.",
+  "x-docchain": {
+    "protocolVersion": 1,
+    "protocolHeader": "x-docchain-print-protocol",
+    "routePrefix": "/v1/agent",
+    "routes": [
+      {
+        "name": "printers",
+        "method": "PUT",
+        "path": "/printers",
+        "request": "ReportPrinters",
+        "response": null,
+        "status": 204
+      },
+      {
+        "name": "jobs",
+        "method": "GET",
+        "path": "/jobs",
+        "query": {
+          "wait": "Seconds to hold the request open while no job is waiting, 0 to 25"
+        },
+        "response": "JobList",
+        "status": 200
+      },
+      {
+        "name": "job",
+        "method": "GET",
+        "path": "/jobs/{jobId}",
+        "response": "JobContent",
+        "status": 200
+      },
+      {
+        "name": "jobPdf",
+        "method": "GET",
+        "path": "/jobs/{jobId}/pdf",
+        "response": "application/pdf: the stamped copies, one after another; check its SHA-256 against JobContent.sha256",
+        "status": 200
+      },
+      {
+        "name": "jobFile",
+        "method": "GET",
+        "path": "/jobs/{jobId}/files/{fileId}",
+        "response": "application/octet-stream (end-to-end only): the encrypted file, with headers x-docchain-envelope, x-docchain-sha256 and x-docchain-content-type",
+        "status": 200
+      },
+      {
+        "name": "jobStatus",
+        "method": "POST",
+        "path": "/jobs/{jobId}/status",
+        "request": "StatusReport",
+        "response": "StatusAccepted",
+        "status": 200
+      },
+      {
+        "name": "keyring",
+        "method": "GET",
+        "path": "/keyring",
+        "response": "AgentKeyring",
+        "status": 200
+      },
+      {
+        "name": "keyringEnrol",
+        "method": "PUT",
+        "path": "/keyring",
+        "request": "EnrolAgentKey",
+        "response": null,
+        "status": 201
+      },
+      {
+        "name": "encryption",
+        "method": "GET",
+        "path": "/encryption",
+        "response": "End-to-end only: the organization key's registrations and grants, as @docchain/e2e reads them",
+        "status": 200
+      }
+    ]
+  },
+  "$defs": {
+    "PrinterConnection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ipp"
+            },
+            "uri": {
+              "type": "string",
+              "pattern": "^ipps?:\\/\\/\\S+$"
+            }
+          },
+          "required": ["kind", "uri"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "queue"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "required": ["kind", "name"]
+        }
+      ],
+      "description": "Sent both ways."
+    },
+    "AgentPrinter": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "ipp"
+                },
+                "uri": {
+                  "type": "string",
+                  "pattern": "^ipps?:\\/\\/\\S+$"
+                }
+              },
+              "required": ["kind", "uri"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "queue"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": ["kind", "name"]
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "makeModel": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "state": {
+          "default": "unknown",
+          "type": "string",
+          "enum": ["idle", "processing", "stopped", "unknown"]
+        }
+      },
+      "required": ["connection", "name"],
+      "description": "Sent by the agent; fields with a default may be left out."
+    },
+    "ReportPrinters": {
+      "type": "object",
+      "properties": {
+        "agentVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "printers": {
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "connection": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "ipp"
+                      },
+                      "uri": {
+                        "type": "string",
+                        "pattern": "^ipps?:\\/\\/\\S+$"
+                      }
+                    },
+                    "required": ["kind", "uri"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "queue"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "required": ["kind", "name"]
+                  }
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "makeModel": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "state": {
+                "default": "unknown",
+                "type": "string",
+                "enum": ["idle", "processing", "stopped", "unknown"]
+              }
+            },
+            "required": ["connection", "name"]
+          }
+        }
+      },
+      "required": ["agentVersion", "printers"],
+      "description": "Sent by the agent; fields with a default may be left out."
+    },
+    "AgentJob": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "printerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "connection": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "ipp"
+                },
+                "uri": {
+                  "type": "string",
+                  "pattern": "^ipps?:\\/\\/\\S+$"
+                }
+              },
+              "required": ["kind", "uri"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "queue"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": ["kind", "name"]
+            }
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["managed", "e2e"]
+        },
+        "copies": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "pageCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "queuedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "required": ["jobId", "printerId", "connection", "mode", "copies", "pageCount", "queuedAt"],
+      "description": "Sent by the server; agents must ignore fields they do not know."
+    },
+    "JobList": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "jobId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "printerId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "connection": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "ipp"
+                      },
+                      "uri": {
+                        "type": "string",
+                        "pattern": "^ipps?:\\/\\/\\S+$"
+                      }
+                    },
+                    "required": ["kind", "uri"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "queue"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "required": ["kind", "name"]
+                  }
+                ]
+              },
+              "mode": {
+                "type": "string",
+                "enum": ["managed", "e2e"]
+              },
+              "copies": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "pageCount": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "queuedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              }
+            },
+            "required": ["jobId", "printerId", "connection", "mode", "copies", "pageCount", "queuedAt"]
+          }
+        },
+        "retryAfter": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        }
+      },
+      "required": ["jobs", "retryAfter"],
+      "description": "Sent by the server; agents must ignore fields they do not know."
+    },
+    "JobContent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "managed"
+            },
+            "jobId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "pdfPath": {
+              "type": "string",
+              "format": "starts_with",
+              "pattern": "^\\/.*"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": ["mode", "jobId", "pdfPath", "sha256"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "e2e"
+            },
+            "jobId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "tenantId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "document": {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "title": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "renderId": {
+                  "type": "string"
+                }
+              },
+              "required": ["number", "title", "revision", "renderId"]
+            },
+            "source": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "render"
+                    },
+                    "renderId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "templateFileId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "definition": {},
+                    "sealedValues": {
+                      "type": "object",
+                      "properties": {
+                        "alg": {
+                          "type": "string",
+                          "const": "AES-256-GCM"
+                        },
+                        "ockVersion": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "sealed": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": ["alg", "ockVersion", "sealed"]
+                    },
+                    "systemValues": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": ["string", "number"]
+                      }
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "renderId",
+                    "templateFileId",
+                    "definition",
+                    "sealedValues",
+                    "systemValues",
+                    "generatedAt"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "revision"
+                    },
+                    "fileId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": ["kind", "fileId"]
+                }
+              ]
+            },
+            "copies": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "copyId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "number": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "of": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "pageCodes": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "required": ["copyId", "number", "of", "pageCodes"]
+              }
+            },
+            "printedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            }
+          },
+          "required": ["mode", "jobId", "tenantId", "document", "source", "copies", "printedAt"]
+        }
+      ],
+      "description": "Sent by the server; agents must ignore fields they do not know."
+    },
+    "StatusReport": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["sent", "printed", "failed"]
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "printerJobId": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "required": ["status", "at"],
+      "description": "Sent by the agent; fields with a default may be left out.",
+      "if": {
+        "properties": {
+          "status": {
+            "const": "failed"
+          }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "required": ["detail"],
+        "properties": {
+          "detail": {
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
+    "StatusAccepted": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["jobId", "status"],
+      "description": "Sent by the server; agents must ignore fields they do not know."
+    },
+    "AgentKeyring": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["managed", "e2e"]
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "keyId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "signingPublicKey": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "encryptionPublicKey": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sealedKeyring": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": ["keyId", "signingPublicKey", "encryptionPublicKey", "sealedKeyring"]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["mode", "userId", "key"],
+      "description": "Sent by the server; agents must ignore fields they do not know."
+    },
+    "EnrolAgentKey": {
+      "type": "object",
+      "properties": {
+        "keyId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "signingPublicKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "encryptionPublicKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sealedKeyring": {
+          "type": "string",
+          "minLength": 1
+        },
+        "previousKeyId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enrolmentSignature": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rotationSignature": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "keyId",
+        "signingPublicKey",
+        "encryptionPublicKey",
+        "sealedKeyring",
+        "previousKeyId",
+        "enrolmentSignature"
+      ],
+      "description": "Sent by the agent; fields with a default may be left out."
+    },
+    "AgentProblem": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": ["error"],
+      "description": "Sent by the server; agents must ignore fields they do not know."
+    }
+  }
+}

@@ -1,0 +1,153 @@
+{
+  "schema": "../../schema/v1.json",
+  "fixtures": [
+    {
+      "file": "valid/ReportPrinters.full.json",
+      "message": "ReportPrinters",
+      "valid": true
+    },
+    {
+      "file": "valid/ReportPrinters.defaults.json",
+      "message": "ReportPrinters",
+      "valid": true,
+      "note": "state may be left out (the server reads it as unknown)"
+    },
+    {
+      "file": "valid/ReportPrinters.none.json",
+      "message": "ReportPrinters",
+      "valid": true
+    },
+    {
+      "file": "valid/JobList.empty.json",
+      "message": "JobList",
+      "valid": true
+    },
+    {
+      "file": "valid/JobList.two-jobs.json",
+      "message": "JobList",
+      "valid": true
+    },
+    {
+      "file": "valid/JobList.unknown-field.json",
+      "message": "JobList",
+      "valid": true,
+      "note": "agents ignore fields a newer server adds"
+    },
+    {
+      "file": "valid/AgentJob.ipp.json",
+      "message": "AgentJob",
+      "valid": true
+    },
+    {
+      "file": "valid/AgentJob.queue.json",
+      "message": "AgentJob",
+      "valid": true
+    },
+    {
+      "file": "valid/JobContent.managed.json",
+      "message": "JobContent",
+      "valid": true
+    },
+    {
+      "file": "valid/JobContent.e2e-revision.json",
+      "message": "JobContent",
+      "valid": true,
+      "note": "end-to-end jobs; the first native agent reports these as failed"
+    },
+    {
+      "file": "valid/StatusReport.sent.json",
+      "message": "StatusReport",
+      "valid": true
+    },
+    {
+      "file": "valid/StatusReport.printed.json",
+      "message": "StatusReport",
+      "valid": true
+    },
+    {
+      "file": "valid/StatusReport.failed.json",
+      "message": "StatusReport",
+      "valid": true
+    },
+    {
+      "file": "valid/StatusAccepted.sent.json",
+      "message": "StatusAccepted",
+      "valid": true
+    },
+    {
+      "file": "valid/AgentKeyring.managed.json",
+      "message": "AgentKeyring",
+      "valid": true
+    },
+    {
+      "file": "valid/AgentProblem.protocol-version.json",
+      "message": "AgentProblem",
+      "valid": true
+    },
+    {
+      "file": "valid/AgentProblem.plain.json",
+      "message": "AgentProblem",
+      "valid": true
+    },
+    {
+      "file": "invalid/PrinterConnection.http-uri.json",
+      "message": "PrinterConnection",
+      "valid": false,
+      "note": "an ipp connection needs an ipp:// or ipps:// URI"
+    },
+    {
+      "file": "invalid/PrinterConnection.unknown-kind.json",
+      "message": "PrinterConnection",
+      "valid": false,
+      "note": "only ipp and queue connections exist"
+    },
+    {
+      "file": "invalid/StatusReport.failed-without-detail.json",
+      "message": "StatusReport",
+      "valid": false,
+      "note": "a failure must say why"
+    },
+    {
+      "file": "invalid/StatusReport.failed-blank-detail.json",
+      "message": "StatusReport",
+      "valid": false,
+      "note": "a failure must say why"
+    },
+    {
+      "file": "invalid/StatusReport.time-without-offset.json",
+      "message": "StatusReport",
+      "valid": false,
+      "note": "times carry Z or an offset"
+    },
+    {
+      "file": "invalid/StatusReport.unknown-status.json",
+      "message": "StatusReport",
+      "valid": false,
+      "note": "status is sent, printed or failed"
+    },
+    {
+      "file": "invalid/AgentJob.too-many-copies.json",
+      "message": "AgentJob",
+      "valid": false,
+      "note": "a job has 1 to 100 copies"
+    },
+    {
+      "file": "invalid/AgentJob.fractional-pages.json",
+      "message": "AgentJob",
+      "valid": false,
+      "note": "pageCount is a whole number"
+    },
+    {
+      "file": "invalid/JobContent.managed-bad-hash.json",
+      "message": "JobContent",
+      "valid": false,
+      "note": "sha256 is 64 lowercase hex digits"
+    },
+    {
+      "file": "invalid/ReportPrinters.missing-version.json",
+      "message": "ReportPrinters",
+      "valid": false,
+      "note": "a report names the agent's version"
+    }
+  ]
+}

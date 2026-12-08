@@ -1,0 +1,4 @@
+{
+  "error": "This server speaks print protocol 1; update the print agent",
+  "code": "protocol_version"
+}

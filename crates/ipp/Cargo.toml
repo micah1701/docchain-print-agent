@@ -1,0 +1,18 @@
+[package]
+name = "docchain-ipp"
+description = "A small IPP client: Print-Job, Get-Job-Attributes, Get-Printer-Attributes and document format choice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+reqwest.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

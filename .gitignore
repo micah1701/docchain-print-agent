@@ -1,0 +1,8 @@
+/target
+# pdfium binaries, fetched by scripts/fetch-pdfium.ps1
+/pdfium/
+# local runs
+/state/
+agent.json
+*.pwg
+*.urf

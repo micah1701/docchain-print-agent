@@ -1,0 +1,12 @@
+{
+  "agentVersion": "0.1.0",
+  "printers": [
+    {
+      "name": "Lab",
+      "connection": {
+        "kind": "queue",
+        "name": "lab"
+      }
+    }
+  ]
+}

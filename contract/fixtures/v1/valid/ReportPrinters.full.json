@@ -1,0 +1,22 @@
+{
+  "agentVersion": "0.1.0",
+  "printers": [
+    {
+      "name": "Front office",
+      "connection": {
+        "kind": "ipp",
+        "uri": "ipps://printer.local:631/ipp/print"
+      },
+      "makeModel": "Brother HL-L2350DW",
+      "state": "idle"
+    },
+    {
+      "name": "Lab HP LaserJet",
+      "connection": {
+        "kind": "queue",
+        "name": "Lab HP LaserJet"
+      },
+      "state": "processing"
+    }
+  ]
+}
