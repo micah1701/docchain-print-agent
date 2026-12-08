@@ -14,6 +14,8 @@ docchain-ipp = { path = "crates/ipp" }
 docchain-raster = { path = "crates/raster" }
 docchain-render = { path = "crates/render" }
 docchain-spooler = { path = "crates/spooler" }
+docchain-winsys = { path = "crates/winsys" }
+docchain-ipc = { path = "crates/ipc" }
 
 anyhow = "1"
 axum = "0.8"
@@ -28,6 +30,8 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "signal", "fs", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+windows-service = "0.8"
 
 [workspace.lints.rust]
 # "deny", not "forbid": the spooler's Win32 module allows it, and nothing else.

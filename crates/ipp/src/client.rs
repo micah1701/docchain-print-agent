@@ -33,6 +33,14 @@ pub struct PrintedJob {
     pub state: Option<i32>,
 }
 
+/// A job in the printer's list (Get-Jobs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobSummary {
+    pub job_id: i32,
+    pub name: Option<String>,
+    pub state: Option<i32>,
+}
+
 /// Talks IPP to printers. `user_name` is what printers show as the job's owner.
 pub struct IppClient {
     http: reqwest::Client,
@@ -166,6 +174,48 @@ impl IppClient {
             job_id,
             state: answer.int(tag::JOB, "job-state"),
         })
+    }
+
+    /// The printer's jobs, newest first as most printers list them: those not
+    /// yet finished, or (with `completed`) those finished. Read-only.
+    pub async fn jobs(&self, uri: &str, completed: bool) -> Result<Vec<JobSummary>, IppError> {
+        let requested = Attribute {
+            tag: tag::KEYWORD,
+            name: "requested-attributes".into(),
+            values: ["job-id", "job-name", "job-state"]
+                .iter()
+                .map(|n| Value::Text((*n).into()))
+                .collect(),
+        };
+        let which = if completed {
+            "completed"
+        } else {
+            "not-completed"
+        };
+        let attributes = vec![
+            Attribute::text(tag::KEYWORD, "which-jobs", which),
+            requested,
+        ];
+        let message = self.request(operation::GET_JOBS, uri, attributes, vec![]);
+        let answer = self.send(uri, message, Duration::from_secs(30)).await?;
+        Ok(answer
+            .groups
+            .iter()
+            .filter(|g| g.tag == tag::JOB)
+            .filter_map(|g| {
+                let find = |name: &str| g.attributes.iter().find(|a| a.name == name);
+                Some(JobSummary {
+                    job_id: find("job-id")?.values.first()?.as_int()?,
+                    name: find("job-name")
+                        .and_then(|a| a.values.first())
+                        .and_then(|v| v.as_text())
+                        .map(str::to_owned),
+                    state: find("job-state")
+                        .and_then(|a| a.values.first())
+                        .and_then(|v| v.as_int()),
+                })
+            })
+            .collect())
     }
 
     /// The state of a job the printer accepted (`job_state::*`).

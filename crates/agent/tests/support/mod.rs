@@ -1,6 +1,6 @@
 //! Test doubles on local ports: an IPP printer and the Doc Chain agent routes.
-
-#![allow(dead_code)]
+// Shared by several test binaries, each using only part of it.
+#![allow(dead_code, unused_imports)]
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -30,6 +30,11 @@ pub struct PrinterState {
     pub jobs: Vec<(String, Vec<u8>)>,
     /// Answer Print-Job with this IPP status instead of success.
     pub refuse_with: Option<u16>,
+    /// Take the job, then answer with this IPP status anyway (as when a
+    /// request times out after the printer has the job).
+    pub print_then_answer: Option<u16>,
+    /// The job-name of each printed job, for Get-Jobs.
+    pub names: Vec<String>,
     pub job_state: i32,
 }
 
@@ -131,6 +136,15 @@ async fn printer(State(state): State<Arc<Mutex<PrinterState>>>, body: Bytes) -> 
                     .unwrap_or_default()
                     .to_owned();
                 state.jobs.push((format, request.data.clone()));
+                let name = request
+                    .text(tag::OPERATION, "job-name")
+                    .unwrap_or_default()
+                    .to_owned();
+                state.names.push(name);
+                if let Some(status) = state.print_then_answer {
+                    reply.code = status;
+                    return ([("content-type", "application/ipp")], encode(&reply)).into_response();
+                }
                 reply.groups.push(Group {
                     tag: tag::JOB,
                     attributes: vec![
@@ -152,6 +166,21 @@ async fn printer(State(state): State<Arc<Mutex<PrinterState>>>, body: Bytes) -> 
                 Value::Integer(state.job_state),
             )],
         }),
+        operation::GET_JOBS => {
+            let completed = request.text(tag::OPERATION, "which-jobs") == Some("completed");
+            if completed == (state.job_state == job_state::COMPLETED) {
+                for (i, name) in state.names.iter().enumerate().rev() {
+                    reply.groups.push(Group {
+                        tag: tag::JOB,
+                        attributes: vec![
+                            Attribute::new(tag::INTEGER, "job-id", Value::Integer(101 + i as i32)),
+                            Attribute::text(tag::NAME, "job-name", name),
+                            Attribute::new(tag::ENUM, "job-state", Value::Integer(state.job_state)),
+                        ],
+                    });
+                }
+            }
+        }
         other => panic!("unexpected IPP operation {other:#x}"),
     }
     ([("content-type", "application/ipp")], encode(&reply)).into_response()

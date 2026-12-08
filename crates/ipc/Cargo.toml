@@ -1,0 +1,20 @@
+[package]
+name = "docchain-ipc"
+description = "The control pipe between the agent's Windows service and the tray app: messages and a client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+docchain-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+
+[target.'cfg(windows)'.dependencies]
+docchain-winsys.workspace = true
+
+[lints]
+workspace = true

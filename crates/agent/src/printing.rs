@@ -146,17 +146,48 @@ impl Printing {
             }
         };
         tracing::info!("Sending {} bytes to {uri} as {format}", document.len());
-        let printed = self
+        let job_id = match self
             .client(insecure)
             .print_job(&uri, format.mime_type(), title, document)
             .await
-            .map_err(|e| e.to_string())?;
+        {
+            Ok(printed) => printed.job_id,
+            // An error does not prove the printer lacks the job: the request
+            // may have timed out after the printer took it, or another agent
+            // with the same key sent it first (and this one got "busy").
+            // Reporting such a job as failed invites a second print, so look
+            // for it by its name (which carries the Doc Chain job ID) first.
+            Err(error) => match self.find_job(&uri, insecure, title).await {
+                Some(job_id) => {
+                    tracing::warn!(
+                        "The printer answered \"{error}\" but has the job (printer job {job_id}); following it"
+                    );
+                    job_id
+                }
+                None => return Err(error.to_string()),
+            },
+        };
         Ok(Sent::Ipp {
             uri,
             insecure,
-            job_id: printed.job_id,
+            job_id,
             format,
         })
+    }
+
+    /// The printer's job named `title`, finished or not, if it lists one.
+    async fn find_job(&self, uri: &str, insecure: bool, title: &str) -> Option<i32> {
+        for completed in [false, true] {
+            match self.client(insecure).jobs(uri, completed).await {
+                Ok(jobs) => {
+                    if let Some(job) = jobs.iter().find(|j| j.name.as_deref() == Some(title)) {
+                        return Some(job.job_id);
+                    }
+                }
+                Err(e) => tracing::debug!("Could not list the printer's jobs: {e}"),
+            }
+        }
+        None
     }
 
     /// Prints `pdf` on the Windows printer `name`; `output` saves to that file
@@ -227,6 +258,69 @@ impl Printing {
         })
     }
 
+    /// What `probe` says about a printer: an ipp:// or ipps:// address, or a
+    /// Windows printer's name. Read-only.
+    pub async fn probe(
+        &self,
+        printer: &str,
+        insecure: bool,
+        color: bool,
+    ) -> Result<Vec<String>, String> {
+        let mut lines = Vec::new();
+        if !is_ipp(printer) {
+            let name = printer.to_owned();
+            let q = tokio::task::spawn_blocking(move || docchain_spooler::printer(&name))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            lines.push(format!("Printer:  {} (on this computer)", q.name));
+            lines.push(format!(
+                "Driver:   {}",
+                q.driver.as_deref().unwrap_or("(unknown)")
+            ));
+            lines.push(format!(
+                "Port:     {}",
+                q.port.as_deref().unwrap_or("(unknown)")
+            ));
+            lines.push(format!("State:    {:?}", q.state));
+            if q.port
+                .as_deref()
+                .is_some_and(docchain_spooler::prints_to_file)
+            {
+                lines.push("It does not print on paper (a file or an app), so the agent cannot use it for jobs".into());
+            } else {
+                lines.push(format!(
+                    "The agent would draw each page with this printer's driver ({})",
+                    if color { "color" } else { "grayscale" }
+                ));
+            }
+            return Ok(lines);
+        }
+        let caps = self.capabilities(printer, insecure).await?;
+        lines.push(format!(
+            "Printer:  {}",
+            caps.make_model.as_deref().unwrap_or("(no make and model)")
+        ));
+        lines.push(format!(
+            "State:    {}",
+            match caps.state {
+                Some(printer_state::IDLE) => "idle",
+                Some(printer_state::PROCESSING) => "processing",
+                Some(printer_state::STOPPED) => "stopped",
+                _ => "unknown",
+            }
+        ));
+        if let Some(message) = &caps.state_message {
+            lines.push(format!("Message:  {message}"));
+        }
+        lines.push(format!("Formats:  {}", caps.formats.join(", ")));
+        lines.push(match caps.choose(color) {
+            Ok(format) => format!("The agent would send: {format}"),
+            Err(e) => e,
+        });
+        Ok(lines)
+    }
+
     /// A configured printer as the agent reports it: make, model and state from the printer itself.
     pub async fn describe(&self, printer: &PrinterConfig) -> AgentPrinter {
         let mut report = AgentPrinter {
@@ -272,6 +366,12 @@ impl Printing {
         }
         report
     }
+}
+
+/// Whether `printer` is an IPP address rather than a Windows printer name.
+pub fn is_ipp(printer: &str) -> bool {
+    let lower = printer.to_ascii_lowercase();
+    lower.starts_with("ipp://") || lower.starts_with("ipps://")
 }
 
 fn queue_state(state: QueueState) -> PrinterState {

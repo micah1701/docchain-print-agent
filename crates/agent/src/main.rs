@@ -1,4 +1,5 @@
-//! `docchain-print-agent`: run the agent, or check a printer.
+//! `docchain-print-agent`: the Windows service, its setup and status, the
+//! agent in the foreground, and printer checks.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -9,8 +10,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use docchain_print_agent::agent::{AGENT_VERSION, Agent};
 use docchain_print_agent::client::ApiClient;
 use docchain_print_agent::config::{self, Env, PrinterConfig};
+use docchain_print_agent::logbuf::LogBuffer;
 use docchain_print_agent::pdfium_dir;
-use docchain_print_agent::printing::{Outcome, Printing};
+use docchain_print_agent::printing::{Outcome, Printing, is_ipp};
 use docchain_protocol::PrinterConnection;
 use docchain_raster::Channels;
 use docchain_render::{RasterFormat, RasterKind, Renderer};
@@ -31,7 +33,48 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Wait for print jobs and print them, until stopped (Ctrl+C).
+    /// Install, remove, start or stop the Windows service (as administrator).
+    #[cfg(windows)]
+    Service {
+        #[command(subcommand)]
+        action: ServiceCommand,
+    },
+    /// Show what the service is doing.
+    #[cfg(windows)]
+    Status {
+        #[arg(long, default_value = docchain_ipc::PIPE_NAME, hide = true)]
+        pipe: String,
+    },
+    /// Show the service's recent log (the last 1000 lines it keeps in memory).
+    #[cfg(windows)]
+    Log {
+        #[arg(long, default_value = docchain_ipc::PIPE_NAME, hide = true)]
+        pipe: String,
+    },
+    /// Give the service its settings (as administrator). The key comes from
+    /// DOCCHAIN_AGENT_KEY, the --from file, or a prompt.
+    #[cfg(windows)]
+    Setup {
+        /// The Doc Chain API, e.g. https://docchain.example.com/api.
+        #[arg(long)]
+        api_url: Option<String>,
+        /// Take the settings (printers and all) from an agent.json file.
+        #[arg(long)]
+        from: Option<PathBuf>,
+        #[arg(long, default_value = docchain_ipc::PIPE_NAME, hide = true)]
+        pipe: String,
+    },
+    /// Run the service's work in this console instead (development).
+    #[cfg(windows)]
+    Serve {
+        /// The settings folder (default %ProgramData%\DocChain\PrintAgent).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        #[arg(long, default_value = docchain_ipc::PIPE_NAME)]
+        pipe: String,
+    },
+    /// Wait for print jobs and print them, until stopped (Ctrl+C), with the
+    /// settings in a file instead of the service's.
     Run {
         /// The configuration file.
         #[arg(long, short, env = "PRINT_AGENT_CONFIG", default_value = "agent.json")]
@@ -77,29 +120,98 @@ enum Command {
     },
 }
 
+#[cfg(windows)]
+#[derive(Subcommand, Clone, Copy, PartialEq, Eq)]
+enum ServiceCommand {
+    /// Register the service (starting with Windows) and start it.
+    Install,
+    /// Stop and remove the service. Its settings folder stays.
+    Uninstall,
+    Start,
+    Stop,
+    /// What Windows runs; not for use by hand.
+    #[command(hide = true)]
+    Run,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Kind {
     Pwg,
     Urf,
 }
 
-fn is_ipp(printer: &str) -> bool {
-    let lower = printer.to_ascii_lowercase();
-    lower.starts_with("ipp://") || lower.starts_with("ipps://")
+/// Logging: to the console, or for the service to daily files in its
+/// settings folder; always into `log` too, for the tray app.
+fn init_logging(
+    log: &LogBuffer,
+    to_files: Option<PathBuf>,
+) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    let (console, files, guard) = match to_files {
+        None => (
+            Some(
+                tracing_subscriber::fmt::layer()
+                    .with_target(false)
+                    // No color codes when the output goes to a file.
+                    .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout())),
+            ),
+            None,
+            None,
+        ),
+        Some(dir) => {
+            let appender = tracing_appender::rolling::Builder::new()
+                .rotation(tracing_appender::rolling::Rotation::DAILY)
+                .filename_prefix("agent")
+                .filename_suffix("log")
+                .max_log_files(14)
+                .build(&dir);
+            match appender {
+                Ok(appender) => {
+                    let (writer, guard) = tracing_appender::non_blocking(appender);
+                    let layer = tracing_subscriber::fmt::layer()
+                        .with_target(false)
+                        .with_ansi(false)
+                        .with_writer(writer);
+                    (None, Some(layer), Some(guard))
+                }
+                Err(_) => (None, None, None),
+            }
+        }
+    };
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(console)
+        .with(files)
+        .with(log.clone())
+        .init();
+    guard
 }
 
 fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .with_target(false)
-        // No color codes in log files or the service's output.
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
-        .init();
     let cli = Cli::parse();
+    let log = LogBuffer::new(1000);
+    #[cfg(windows)]
+    if let Command::Service {
+        action: ServiceCommand::Run,
+    } = cli.command
+    {
+        let store = docchain_print_agent::store::Store::machine();
+        let _ = store.prepare();
+        let _guard = init_logging(&log, Some(store.logs_dir()));
+        return match docchain_print_agent::service::run(log) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                tracing::error!("{error:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let _guard = init_logging(&log, None);
     let runtime = tokio::runtime::Runtime::new().expect("a Tokio runtime");
-    match runtime.block_on(run(cli)) {
+    match runtime.block_on(run(cli, log)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("{error:#}");
@@ -108,9 +220,69 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(cli: Cli) -> Result<()> {
+/// A watch that turns true on Ctrl+C.
+fn stop_on_ctrl_c() -> tokio::sync::watch::Receiver<bool> {
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            tracing::info!("Stopping after the current step");
+            let _ = stop.send(true);
+        }
+    });
+    stopped
+}
+
+async fn run(cli: Cli, log: LogBuffer) -> Result<()> {
     let pdfium = pdfium_dir(cli.pdfium_dir.clone());
     match cli.command {
+        #[cfg(windows)]
+        Command::Service { action } => {
+            use docchain_print_agent::service;
+            match action {
+                ServiceCommand::Install => {
+                    service::install()?;
+                    println!(
+                        "Installed and started the {} service",
+                        service::SERVICE_NAME
+                    );
+                    println!(
+                        "Next: `docchain-print-agent setup --api-url <url>` (as administrator)"
+                    );
+                }
+                ServiceCommand::Uninstall => {
+                    service::uninstall()?;
+                    println!(
+                        "Removed the service; its settings stay in %ProgramData%\\DocChain\\PrintAgent"
+                    );
+                }
+                ServiceCommand::Start => service::start()?,
+                ServiceCommand::Stop => service::stop()?,
+                ServiceCommand::Run => unreachable!("handled in main"),
+            }
+            Ok(())
+        }
+        #[cfg(windows)]
+        Command::Status { pipe } => windows_cli::status(&pipe).await,
+        #[cfg(windows)]
+        Command::Log { pipe } => windows_cli::log(&pipe).await,
+        #[cfg(windows)]
+        Command::Setup {
+            api_url,
+            from,
+            pipe,
+        } => windows_cli::setup(&pipe, api_url, from).await,
+        #[cfg(windows)]
+        Command::Serve { dir, pipe } => {
+            use docchain_print_agent::control::Trust;
+            use docchain_print_agent::host::{self, Host};
+            use docchain_print_agent::store::Store;
+            let store = dir.map_or_else(Store::machine, Store::at);
+            tracing::info!("Settings in {}, control pipe {pipe}", store.dir().display());
+            let host = Host::new(store, log, cli.pdfium_dir, Duration::from_secs(5));
+            host::serve(host, pipe, Trust::Admins, stop_on_ctrl_c())
+                .await
+                .map_err(anyhow::Error::msg)
+        }
         Command::Run { config } => {
             let config = config::load(&config, &Env::from_process()).map_err(anyhow::Error::msg)?;
             std::fs::create_dir_all(&config.state_dir)
@@ -126,14 +298,8 @@ async fn run(cli: Cli) -> Result<()> {
                 config.api_url
             );
             let agent = Agent::new(config, api, printing, Duration::from_secs(5));
-            let (stop, stopped) = tokio::sync::watch::channel(false);
-            tokio::spawn(async move {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    tracing::info!("Stopping after the current step");
-                    let _ = stop.send(true);
-                }
-            });
-            agent.run(stopped).await;
+            let _ = &log;
+            agent.run(stop_on_ctrl_c()).await;
             tracing::info!("Stopped");
             Ok(())
         }
@@ -157,53 +323,13 @@ async fn run(cli: Cli) -> Result<()> {
             insecure,
             color,
         } => {
-            if !is_ipp(&printer) {
-                let q = docchain_spooler::printer(&printer)?;
-                println!("Printer:  {} (on this computer)", q.name);
-                println!("Driver:   {}", q.driver.as_deref().unwrap_or("(unknown)"));
-                println!("Port:     {}", q.port.as_deref().unwrap_or("(unknown)"));
-                println!("State:    {:?}", q.state);
-                if q.port
-                    .as_deref()
-                    .is_some_and(docchain_spooler::prints_to_file)
-                {
-                    println!(
-                        "It saves to a file instead of printing, so the agent cannot use it for jobs"
-                    );
-                } else {
-                    println!(
-                        "The agent would draw each page with this printer's driver ({})",
-                        if color { "color" } else { "grayscale" }
-                    );
-                }
-                return Ok(());
-            }
-            let uri = printer;
             let printing = Printing::new("Doc Chain", pdfium).map_err(anyhow::Error::msg)?;
-            let caps = printing
-                .capabilities(&uri, insecure)
+            for line in printing
+                .probe(&printer, insecure, color)
                 .await
-                .map_err(anyhow::Error::msg)?;
-            println!(
-                "Printer:  {}",
-                caps.make_model.as_deref().unwrap_or("(no make and model)")
-            );
-            println!(
-                "State:    {}",
-                match caps.state {
-                    Some(3) => "idle",
-                    Some(4) => "processing",
-                    Some(5) => "stopped",
-                    _ => "unknown",
-                }
-            );
-            if let Some(message) = &caps.state_message {
-                println!("Message:  {message}");
-            }
-            println!("Formats:  {}", caps.formats.join(", "));
-            match caps.choose(color) {
-                Ok(format) => println!("The agent would send: {format}"),
-                Err(e) => println!("{e}"),
+                .map_err(anyhow::Error::msg)?
+            {
+                println!("{line}");
             }
             Ok(())
         }
@@ -276,6 +402,162 @@ async fn run(cli: Cli) -> Result<()> {
                 .with_context(|| format!("Could not write {}", out.display()))?;
             println!("Wrote {} ({} bytes)", out.display(), raster.len());
             Ok(())
+        }
+    }
+}
+
+/// The commands that talk to the service over its pipe.
+#[cfg(windows)]
+mod windows_cli {
+    use std::path::PathBuf;
+
+    use anyhow::{Context, Result, bail};
+    use docchain_ipc::{AgentState, Client, Request, Response, Settings};
+
+    fn refused(response: Response) -> anyhow::Error {
+        match response {
+            Response::Error { message, .. } => anyhow::Error::msg(message),
+            other => anyhow::anyhow!("Unexpected answer from the service: {other:?}"),
+        }
+    }
+
+    pub async fn status(pipe: &str) -> Result<()> {
+        let status = match docchain_ipc::request(pipe, &Request::Status).await? {
+            Response::Status(status) => status,
+            other => return Err(refused(other)),
+        };
+        println!("Doc Chain print agent {}", status.agent_version);
+        let state = match status.state {
+            AgentState::NotSetUp => "not set up (run `setup` as administrator)",
+            AgentState::Starting => "starting",
+            AgentState::Online => "online",
+            AgentState::Trouble => "trouble",
+            AgentState::Stopped => "stopped",
+        };
+        println!("State:         {state}");
+        if let Some(problem) = &status.problem {
+            println!("Problem:       {problem}");
+        }
+        if let Some(url) = &status.api_url {
+            println!("Doc Chain:     {url}");
+        }
+        if let Some(at) = &status.last_contact {
+            println!("Last contact:  {at}");
+        }
+        if !status.printers.is_empty() {
+            println!("Printers:");
+            for p in &status.printers {
+                println!("  {} ({:?})", p.name, p.state);
+            }
+        }
+        if !status.jobs.is_empty() {
+            println!("Latest jobs:");
+            for j in status.jobs.iter().take(10) {
+                println!(
+                    "  {}  {}  {}{}",
+                    j.at,
+                    j.status,
+                    j.job_id,
+                    j.detail
+                        .as_deref()
+                        .map(|d| format!(": {d}"))
+                        .unwrap_or_default()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn log(pipe: &str) -> Result<()> {
+        let mut client = Client::connect(pipe).await?;
+        let mut after = 0;
+        loop {
+            let lines = match client.request(&Request::Log { after }).await? {
+                Response::Log { lines } => lines,
+                other => return Err(refused(other)),
+            };
+            let Some(last) = lines.last() else {
+                return Ok(());
+            };
+            after = last.seq;
+            for line in &lines {
+                println!(
+                    "{}  {:5}  {}",
+                    line.at,
+                    line.level.to_uppercase(),
+                    line.message
+                );
+            }
+        }
+    }
+
+    pub async fn setup(pipe: &str, api_url: Option<String>, from: Option<PathBuf>) -> Result<()> {
+        if api_url.is_none() && from.is_none() {
+            bail!("Give --api-url, --from agent.json, or both");
+        }
+        let mut client = Client::connect(pipe).await?;
+        let current = match client.request(&Request::GetSettings).await? {
+            Response::Settings(view) => view,
+            other => return Err(refused(other)),
+        };
+        let mut file_key = None;
+        let mut settings = match &from {
+            Some(path) => {
+                let text = std::fs::read_to_string(path)
+                    .with_context(|| format!("Could not read {}", path.display()))?;
+                let json: serde_json::Value = serde_json::from_str(&text)
+                    .with_context(|| format!("{} is not valid JSON", path.display()))?;
+                file_key = json.get("key").and_then(|k| k.as_str()).map(str::to_owned);
+                serde_json::from_value::<Settings>(json)
+                    .with_context(|| format!("{} is not a valid agent.json", path.display()))?
+            }
+            None => current.settings.clone().unwrap_or(Settings {
+                api_url: String::new(),
+                printers: Vec::new(),
+                discover_queues: false,
+                watch_minutes: 30,
+                user_name: "Doc Chain".into(),
+            }),
+        };
+        if let Some(url) = api_url {
+            settings.api_url = url;
+        }
+        let key = std::env::var("DOCCHAIN_AGENT_KEY")
+            .ok()
+            .filter(|k| !k.trim().is_empty())
+            .or(file_key);
+        let key = match key {
+            Some(key) => Some(key),
+            None if current.key_set => None,
+            None => {
+                eprint!("Paste the agent's key (dck_...): ");
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                Some(line.trim().to_owned())
+            }
+        };
+        if let Some(key) = &key {
+            match client
+                .request(&Request::TestConnection {
+                    api_url: settings.api_url.clone(),
+                    key: Some(key.clone()),
+                })
+                .await?
+            {
+                Response::Connection(test) if test.ok => println!("{}", test.message),
+                Response::Connection(test) => bail!(test.message),
+                other => return Err(refused(other)),
+            }
+        }
+        match client
+            .request(&Request::SaveSettings { settings, key })
+            .await?
+        {
+            Response::Saved => {
+                println!("Saved: the agent restarts with the new settings");
+                Ok(())
+            }
+            other => Err(refused(other)),
         }
     }
 }

@@ -1,5 +1,6 @@
 //! A small IPP client (RFC 8010 encoding, RFC 8011 operations): Print-Job,
-//! Get-Job-Attributes to follow a job, and Get-Printer-Attributes to learn
+//! Get-Job-Attributes to follow a job, Get-Jobs to find one by name, and
+//! Get-Printer-Attributes to learn
 //! which document formats a printer takes. IPP is binary over HTTP POST;
 //! `ipp://` is `http://` on port 631 and `ipps://` is `https://`.
 //!
@@ -9,7 +10,7 @@ mod client;
 mod formats;
 mod message;
 
-pub use client::{IppClient, PrintedJob, http_url};
+pub use client::{IppClient, JobSummary, PrintedJob, http_url};
 pub use formats::{Capabilities, ColorMode, DocumentFormat, Raster, RasterKind};
 pub use message::{Attribute, Group, Message, Value, decode, encode};
 
@@ -17,6 +18,7 @@ pub use message::{Attribute, Group, Message, Value, decode, encode};
 pub mod operation {
     pub const PRINT_JOB: u16 = 0x0002;
     pub const GET_JOB_ATTRIBUTES: u16 = 0x0009;
+    pub const GET_JOBS: u16 = 0x000A;
     pub const GET_PRINTER_ATTRIBUTES: u16 = 0x000B;
 }
 

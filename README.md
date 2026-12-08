@@ -8,8 +8,8 @@ reports what happened. People who print through an agent never handle a PDF.
 This is the Rust replacement for Doc Chain's TypeScript/Docker agent
 (`apps/print-agent` there; backlog PRN-4). It reads the same `agent.json`.
 
-**Status: phase 2, a headless command-line agent for Windows printers and
-IPP printers.**
+**Status: phase 3 in progress. The Windows service and its control pipe are
+done; the tray app comes next.**
 
 - Managed organizations only. End-to-end organizations keep the Docker agent
   for now: the agent fails their jobs with a message saying so.
@@ -22,7 +22,8 @@ IPP printers.**
   driver, so any printer Windows can print to works: USB, WSD, vendor drivers.
   Pages are shrunk to fit the printable area (never enlarged), centred, and
   turned to match the paper. Grayscale unless the printer has `"color": true`.
-- The Windows service, the tray app and the installer come in later phases.
+- Runs as a Windows service (`DocChainPrintAgent`). The tray app (next) and
+  the installer come later.
 
 ## Build and run
 
@@ -35,7 +36,40 @@ cargo test --workspace
 ```
 
 Add the agent in Doc Chain first: **Printing → Printers → Print agents → Add
-print agent**, and copy its key (`dck_...`, shown once). Then:
+print agent**, and copy its key (`dck_...`, shown once).
+
+### As a Windows service
+
+In a terminal opened as administrator:
+
+```powershell
+docchain-print-agent service install           # registers and starts DocChainPrintAgent
+$env:DOCCHAIN_AGENT_KEY = "dck_..."
+docchain-print-agent setup --api-url https://docchain.example.com/api --from agent.json
+docchain-print-agent status                    # any user
+```
+
+`setup` tests the address and key with Doc Chain before saving. `--from`
+takes the printers (and everything else) from an `agent.json`; without it the
+current printers are kept. The service restarts the agent whenever settings
+change. `service uninstall`, `service start` and `service stop` do what they
+say.
+
+- **Account:** the service runs as LOCAL SERVICE, starts with Windows, and is
+  restarted by Windows if it stops unexpectedly.
+- **Settings:** `%ProgramData%\DocChain\PrintAgent`. Only SYSTEM,
+  Administrators and the service can open the folder. It holds `agent.json`
+  (no key), `key.dpapi` (the key, encrypted with DPAPI for this computer),
+  `state\` and `logs\` (daily files, 14 kept).
+- **Control pipe:** `\\.\pipe\docchain-print-agent`, local only. Anyone signed
+  in may read status, log and settings; the key is never sent back, only its
+  public prefix. Saving settings, testing a connection and probing printers
+  need a caller running as administrator (past UAC).
+
+`docchain-print-agent serve --dir <folder>` runs the same work in a console,
+for development.
+
+### In the foreground, from a file
 
 ```powershell
 copy agent.example.json agent.json   # edit apiUrl and printers
@@ -106,8 +140,12 @@ the agent stopped is reported as failed ("check the printer, then print again").
 | `crates/ipp`      | IPP client: Print-Job, Get-Job-Attributes, Get-Printer-Attributes, format choice     |
 | `crates/raster`   | PWG raster and URF encoders                                                          |
 | `crates/render`   | PDF pages to bitmaps and raster with pdfium                                          |
-| `crates/spooler`  | Windows printers: list, print through GDI, follow jobs (the only `unsafe` code)      |
-| `crates/agent`    | Config, Doc Chain client, the poll loop, printing, and the `docchain-print-agent` CLI |
+| `crates/spooler`  | Windows printers: list, print through GDI, follow jobs                               |
+| `crates/winsys`   | DPAPI, folder permissions, the control pipe's security, admin checks                 |
+| `crates/ipc`      | The control pipe's messages and client, shared with the tray app                     |
+| `crates/agent`    | Config, Doc Chain client, the poll loop, printing, the service, and the CLI          |
+
+`unsafe` code is only in `crates/spooler/src/win.rs` and `crates/winsys`.
 
 `contract/` is copied from Doc Chain's `packages/print-protocol` (JSON Schema
 and sample messages); `scripts/sync-contract.ps1` refreshes it.

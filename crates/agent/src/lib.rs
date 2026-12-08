@@ -1,11 +1,19 @@
 //! The Doc Chain print agent, as a library: the binary in `main.rs`, the
-//! Windows service (later) and the tests drive it.
+//! Windows service and the tests drive it.
 
 pub mod agent;
 pub mod client;
 pub mod config;
+#[cfg(windows)]
+pub mod control;
+pub mod host;
+pub mod logbuf;
 pub mod printing;
+#[cfg(windows)]
+pub mod service;
 pub mod state;
+pub mod status;
+pub mod store;
 pub mod time;
 
 use std::path::PathBuf;

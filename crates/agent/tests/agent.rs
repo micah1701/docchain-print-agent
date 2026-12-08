@@ -282,3 +282,49 @@ async fn refuses_a_windows_printer_that_saves_to_a_file() {
         .to_owned();
     assert!(detail.contains("does not print on paper"), "{detail}");
 }
+
+/// The printer has the job but Print-Job ended in an error (here "busy").
+/// The agent finds the job in the printer's list and follows it instead of
+/// failing it, which would invite a second copy.
+#[tokio::test]
+async fn follows_a_job_the_printer_printed_despite_an_error() {
+    let api = FakeApi::start().await;
+    let printer = FakePrinter::start(&["image/pwg-raster"]).await;
+    printer.state.lock().unwrap().print_then_answer = Some(0x0507);
+    api.queue_managed("job-busy", &printer.uri, sample_pdf(), None);
+    let agent = agent(&api, &[&printer], state_dir("busy"));
+
+    let sent = agent
+        .process(&job(&api, "job-busy"))
+        .await
+        .expect("followed");
+    assert_eq!(sent.job_id(), "101");
+    agent.watch("job-busy", sent).await;
+    let statuses: Vec<_> = api
+        .statuses("job-busy")
+        .iter()
+        .map(|s| s["status"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(statuses, ["sent", "printed"]);
+    assert_eq!(printer.jobs().len(), 1);
+}
+
+/// When the printer has no such job, the error stands.
+#[tokio::test]
+async fn fails_a_refused_job_the_printer_does_not_have() {
+    let api = FakeApi::start().await;
+    let printer = FakePrinter::start(&["image/pwg-raster"]).await;
+    printer.state.lock().unwrap().refuse_with = Some(0x0507);
+    api.queue_managed("job-refused-busy", &printer.uri, sample_pdf(), None);
+    let agent = agent(&api, &[&printer], state_dir("refused-busy"));
+
+    assert!(
+        agent
+            .process(&job(&api, "job-refused-busy"))
+            .await
+            .is_none()
+    );
+    let statuses = api.statuses("job-refused-busy");
+    assert_eq!(statuses[0]["status"], "failed");
+    assert!(statuses[0]["detail"].as_str().unwrap().contains("0x0507"));
+}

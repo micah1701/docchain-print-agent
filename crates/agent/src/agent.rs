@@ -13,6 +13,7 @@ use crate::client::{ApiClient, ApiError};
 use crate::config::Config;
 use crate::printing::{Outcome, Printing, Sent, discover_queues};
 use crate::state::{Handled, Stage};
+use crate::status::Board;
 use crate::time::now_iso;
 
 pub const AGENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -22,6 +23,8 @@ const WAIT_SECONDS: u32 = 25;
 
 pub const E2E_NOT_YET: &str = "This organization uses end-to-end encryption, which this version of the print agent \
     cannot print yet; use the Docker print agent for its printers";
+const KEY_HINT: &str = "Check the agent's key: it may have been revoked, or belong to something other than a print agent";
+const UPDATE_HINT: &str = "Doc Chain speaks another protocol version: update the print agent";
 const RESTARTED: &str = "The print agent stopped while sending this job to the printer. Check the printer, \
     then print again if no copies came out";
 
@@ -32,6 +35,7 @@ pub struct Agent {
     handled: Mutex<Handled>,
     /// How often a sent job is checked for completion.
     watch_every: Duration,
+    board: Arc<Board>,
 }
 
 impl Agent {
@@ -41,14 +45,32 @@ impl Agent {
         printing: Printing,
         watch_every: Duration,
     ) -> Arc<Self> {
+        Self::with_board(config, api, printing, watch_every, Arc::new(Board::new()))
+    }
+
+    /// Like [`Agent::new`], keeping its status on `board` (the service's, which
+    /// outlives one agent).
+    pub fn with_board(
+        config: Config,
+        api: ApiClient,
+        printing: Printing,
+        watch_every: Duration,
+        board: Arc<Board>,
+    ) -> Arc<Self> {
         let handled = Mutex::new(Handled::open(&config.state_dir));
+        board.starting(&config.api_url);
         Arc::new(Self {
             config,
             api,
             printing,
             handled,
             watch_every,
+            board,
         })
+    }
+
+    pub fn board(&self) -> &Arc<Board> {
+        &self.board
     }
 
     /// Runs until `stop` turns true. Watches of sent jobs are dropped on stop
@@ -70,9 +92,11 @@ impl Agent {
                 }
                 if last_report.is_none_or(|at| at.elapsed() >= REPORT_EVERY) {
                     self.report_printers().await?;
+                    self.board.online();
                     last_report = Some(Instant::now());
                 }
                 let list = self.api.jobs(WAIT_SECONDS).await?;
+                self.board.online();
                 for job in &list.jobs {
                     if let Some(sent) = self.process(job).await {
                         let agent = self.clone();
@@ -95,11 +119,18 @@ impl Agent {
                     Err(error) => {
                         backoff = (backoff * 2).clamp(Duration::from_secs(2), Duration::from_secs(60));
                         tracing::warn!("{error}; trying again in {} s", backoff.as_secs());
-                        match error.status() {
-                            Some(401 | 403) => tracing::warn!("Check the agent's key: it may have been revoked, or belong to something other than a print agent"),
-                            Some(426) => tracing::warn!("Doc Chain speaks another protocol version: update the print agent"),
-                            _ => {}
+                        let hint = match error.status() {
+                            Some(401 | 403) => Some(KEY_HINT),
+                            Some(426) => Some(UPDATE_HINT),
+                            _ => None,
+                        };
+                        if let Some(hint) = hint {
+                            tracing::warn!("{hint}");
                         }
+                        self.board.trouble(match hint {
+                            Some(hint) => format!("{error}. {hint}"),
+                            None => error.to_string(),
+                        });
                         backoff
                     }
                 },
@@ -131,6 +162,7 @@ impl Agent {
             printers.extend(discover_queues(&self.config.printers).await);
             printers.truncate(500);
         }
+        self.board.printers(printers.clone());
         self.api
             .report_printers(&ReportPrinters {
                 agent_version: AGENT_VERSION.into(),
@@ -153,6 +185,12 @@ impl Agent {
             printer_job_id,
             at: now_iso(),
         };
+        let label = match status {
+            Status::Sent => "sent",
+            Status::Printed => "printed",
+            Status::Failed => "failed",
+        };
+        self.board.job(job_id, label, report.detail.clone());
         for attempt in 1..=3 {
             match self.api.report(job_id, &report).await {
                 Ok(()) => return true,
