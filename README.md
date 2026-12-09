@@ -63,8 +63,8 @@ say.
   `state\` and `logs\` (daily files, 14 kept).
 - **Control pipe:** `\\.\pipe\docchain-print-agent`, local only. Anyone signed
   in may read status, log and settings; the key is never sent back, only its
-  public prefix. Saving settings, testing a connection and probing printers
-  need a caller running as administrator (past UAC).
+  public prefix. Saving settings, testing a connection, probing printers and
+  printing a test page need a caller running as administrator (past UAC).
 
 `docchain-print-agent serve --dir <folder>` runs the same work in a console,
 for development.
@@ -79,14 +79,18 @@ window with:
 - **Status:** Doc Chain's address and last answer, the printers as reported,
   and the latest jobs.
 - **Log:** the service's recent log, following live.
-- **Settings:** the current settings, read-only.
+- **Settings:** the current settings, read-only, and whether the tray icon
+  shows when you sign in to Windows (your own setting, under your `Run`
+  registry key, so it needs no administrator).
 
 The tray runs as the signed-in user and changes nothing. **Change
 settings…** (or **Set up**) starts a second copy with `--settings` as
 administrator, through UAC. That window edits the address, replaces the key
 (never shown, only its prefix), adds and removes printers (network IPP
-addresses, or installed Windows printers from a list), tests the connection
-and checks a printer. Saving restarts the agent with the new settings.
+addresses, or installed Windows printers from a list), tests the connection,
+checks a printer and prints a test page. **Find network printers** lists the
+IPP printers that answer on the local network, to add with one click. Saving
+restarts the agent with the new settings.
 Closing the main window hides it to the tray. **Close the tray icon** ends
 the tray app only: the service keeps printing. `--hidden` starts it without
 the window.
@@ -114,15 +118,28 @@ Doc Chain without editing `agent.json`.
 
 ```powershell
 docchain-print-agent printers                                         # Windows printers, by name
+docchain-print-agent discover                                         # IPP printers on the network
 docchain-print-agent probe ipp://10.0.0.169/ipp/print
 docchain-print-agent probe "Front office HP"                          # a Windows printer
 docchain-print-agent print-file ipp://10.0.0.169/ipp/print some.pdf   # prints a page
 docchain-print-agent print-file "Microsoft Print to PDF" some.pdf --output out.pdf
+docchain-print-agent test-page ipp://10.0.0.169/ipp/print             # prints the test page
 docchain-print-agent convert some.pdf out.pwg --kind pwg --dpi 300    # inspect the raster
 ```
 
 `probe` is read-only: for an IPP printer it asks what the printer takes and
 says which format the agent would send.
+
+`discover` asks the network for `_ipp._tcp` and `_ipps._tcp` printers
+(DNS-SD) through Windows' own DNS client, so it needs no firewall rule of its
+own. It suggests each printer by IP address, over `ipps://` when the printer
+offers it: Windows does not resolve `.local` host names for every program.
+Printers sign their own certificates, so an `ipps://` printer needs
+`acceptInvalidCerts`; the connection is still encrypted.
+
+`test-page` prints a page the agent writes itself (the printer, connection,
+computer, time, gray steps and, with `--color`, color patches), the same way
+it prints jobs.
 
 Printers that never reach paper ("Microsoft Print to PDF" on `PORTPROMPT:`,
 `FILE:` or `nul:` ports such as OneNote) are refused for jobs and left out of
@@ -174,7 +191,7 @@ copies report at once. Run one copy per key.
 | `crates/raster`   | PWG raster and URF encoders                                                          |
 | `crates/render`   | PDF pages to bitmaps and raster with pdfium                                          |
 | `crates/spooler`  | Windows printers: list, print through GDI, follow jobs                               |
-| `crates/winsys`   | DPAPI, folder permissions, the control pipe's security, admin checks, elevation      |
+| `crates/winsys`   | DPAPI, folder permissions, pipe security, admin checks, elevation, DNS-SD, sign-in   |
 | `crates/ipc`      | The control pipe's messages and client, shared with the tray app                     |
 | `crates/agent`    | Config, Doc Chain client, the poll loop, printing, the service, and the CLI          |
 | `apps/tray`       | The tray app: React + Vite UI, and `src-tauri` (Tauri 2) speaking to the service     |

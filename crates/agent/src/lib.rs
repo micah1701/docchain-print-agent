@@ -6,6 +6,7 @@ pub mod client;
 pub mod config;
 #[cfg(windows)]
 pub mod control;
+pub mod discovery;
 pub mod host;
 pub mod logbuf;
 pub mod printing;
@@ -14,6 +15,7 @@ pub mod service;
 pub mod state;
 pub mod status;
 pub mod store;
+pub mod testpage;
 pub mod time;
 
 use std::path::PathBuf;

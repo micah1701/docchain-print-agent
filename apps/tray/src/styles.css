@@ -360,6 +360,30 @@ select {
 .probe-bad {
   color: var(--bad);
 }
+.discovered {
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface);
+}
+.discovered li {
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.discovered p {
+  margin: 0;
+}
+.confirm {
+  padding: 8px 10px;
+  background: var(--warn-bg);
+  border-radius: 6px;
+}
+.printer > p {
+  margin: 0;
+}
 
 .log-page {
   display: flex;

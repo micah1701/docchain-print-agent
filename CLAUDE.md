@@ -13,6 +13,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo run -p docchain-print-agent -- probe ipp://<printer>/ipp/print   # read-only
 cargo run -p docchain-print-agent -- printers                          # Windows printers
+cargo run -p docchain-print-agent -- discover                          # IPP printers on the network
 cd apps/tray && pnpm install && pnpm test && pnpm typecheck           # tray UI
 cd apps/tray && pnpm tauri dev                                         # tray app, live reload
 cd apps/tray && pnpm tauri build    # target/release/docchain-print-tray.exe (UI embedded)
@@ -31,8 +32,9 @@ A plain `cargo build` of the tray loads its UI from the Vite dev server
 3. Server messages may gain fields: ignore unknown fields, never deny them.
 4. The Doc Chain API is always verified TLS. `acceptInvalidCerts` applies only
    to a configured `ipps://` printer.
-5. Do not send jobs to a real printer (`print-file`, a real `run`) without
-   Micah's go-ahead: it uses paper. `probe` is read-only and fine.
+5. Do not send jobs to a real printer (`print-file`, `test-page`, a real `run`)
+   without Micah's go-ahead: it uses paper. `probe` and `discover` are
+   read-only and fine.
 6. pdfium binds once per process: share the renderer (`printing.rs`), never
    call `Renderer::load` twice.
 7. `unsafe` code lives only in `crates/spooler/src/win.rs` and
@@ -53,6 +55,6 @@ A plain `cargo build` of the tray loads its UI from the Vite dev server
 ## Plan
 
 Phases (from Doc Chain backlog PRN-4): 1 headless core (done), 2 Windows
-spooler for `queue` connections (done), 3 Windows service + Tauri tray app (in progress: service and tray done;
-discovery, test print and autostart next), 4 MSI,
-signing, updater. Later: macOS/Linux (PRN-5), end-to-end orgs (PRN-6).
+spooler for `queue` connections (done), 3 Windows service + Tauri tray app
+(done: service, tray, discovery, test page, start at sign-in), 4 MSI (it
+should turn on the tray's start-at-sign-in for each user), signing, updater. Later: macOS/Linux (PRN-5), end-to-end orgs (PRN-6).

@@ -62,6 +62,8 @@ pub enum Request {
     GetSettings,
     /// The printers installed on this computer (anyone).
     ListQueues,
+    /// Look for IPP printers on the local network (anyone).
+    DiscoverPrinters,
     /// Replace the settings; `key`, when given, replaces the key (administrators).
     #[serde(rename_all = "camelCase")]
     SaveSettings {
@@ -82,6 +84,8 @@ pub enum Request {
         #[serde(default)]
         insecure: bool,
     },
+    /// Print a test page on a printer, saved or not (administrators).
+    TestPrint { printer: PrinterSettings },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,9 +95,11 @@ pub enum Response {
     Log { lines: Vec<LogLine> },
     Settings(SettingsView),
     Queues { queues: Vec<Queue> },
+    Discovered { printers: Vec<NetworkPrinter> },
     Saved,
     Connection(ConnectionTest),
     Probe(ProbeResult),
+    TestPrint(TestPrintResult),
     Error { code: ErrorCode, message: String },
 }
 
@@ -193,6 +199,36 @@ pub struct ProbeResult {
     pub ok: bool,
     /// Human-readable lines, as the `probe` command prints them.
     pub lines: Vec<String>,
+}
+
+/// An IPP printer that answered on the local network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkPrinter {
+    /// The name it gives itself, e.g. `HP ENVY Inspire 7900 series [12AB34]`.
+    pub name: String,
+    pub make_model: Option<String>,
+    /// Where it says it is, when its owner said.
+    pub location: Option<String>,
+    /// Its host name on the network, e.g. `HP12AB34.local`.
+    pub host: String,
+    /// Its IPv4 address, when it gave one.
+    pub address: Option<String>,
+    /// The address to print to: ipps:// when the printer offers it, by IP
+    /// address when it gave one (keep it fixed in the router).
+    pub uri: String,
+    /// The printer's certificate will not be one a computer trusts (printers
+    /// make their own), so an ipps:// address needs `acceptInvalidCerts`.
+    pub accept_invalid_certs: bool,
+    /// Whether it prints in color, when it says.
+    pub color: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestPrintResult {
+    pub ok: bool,
+    pub message: String,
 }
 
 /// The key's public prefix: `dck_<id>` of `dck_<id>_<secret>`.

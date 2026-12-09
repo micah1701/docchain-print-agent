@@ -79,6 +79,24 @@ export interface ProbeResult {
   lines: string[];
 }
 
+export interface NetworkPrinter {
+  /** The name it gives itself, e.g. `HP ENVY Inspire 7900 series [12AB34]`. */
+  name: string;
+  makeModel: string | null;
+  location: string | null;
+  host: string;
+  address: string | null;
+  /** The address to print to (ipps:// when the printer offers it). */
+  uri: string;
+  acceptInvalidCerts: boolean;
+  color: boolean | null;
+}
+
+export interface TestPrintResult {
+  ok: boolean;
+  message: string;
+}
+
 export interface AppInfo {
   version: string;
   elevated: boolean;
@@ -117,4 +135,8 @@ export const api = {
   testConnection: (apiUrl: string, key: string | null) => call<ConnectionTest>("test_connection", { apiUrl, key }),
   probe: (printer: string, insecure: boolean) => call<ProbeResult>("probe", { printer, insecure }),
   openSettings: () => call<null>("open_settings"),
+  discoverPrinters: () => call<NetworkPrinter[]>("discover_printers"),
+  testPrint: (printer: PrinterSettings) => call<TestPrintResult>("test_print", { printer }),
+  autostart: () => call<boolean>("autostart"),
+  setAutostart: (on: boolean) => call<null>("set_autostart", { on }),
 };

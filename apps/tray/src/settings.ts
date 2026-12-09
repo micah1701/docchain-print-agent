@@ -1,7 +1,7 @@
 // The settings form's rules, mirroring what the service checks
 // (crates/agent/src/config.rs), so mistakes show before saving.
 
-import type { PrinterConnection, PrinterSettings, Settings } from "./api.ts";
+import type { NetworkPrinter, PrinterConnection, PrinterSettings, Settings } from "./api.ts";
 
 export const NEW_SETTINGS: Settings = {
   apiUrl: "https://",
@@ -18,6 +18,33 @@ export function newPrinter(kind: PrinterConnection["kind"]): PrinterSettings {
     acceptInvalidCerts: false,
     color: false,
   };
+}
+
+/** A printer found on the network, as a row to add: named without the
+ * `[12AB34]` many printers add, in grayscale like any new printer. */
+export function fromNetwork(found: NetworkPrinter): PrinterSettings {
+  return {
+    name: found.name.replace(/\s*\[[0-9A-Fa-f]+\]$/, "").trim() || found.name,
+    connection: { kind: "ipp", uri: found.uri },
+    acceptInvalidCerts: found.acceptInvalidCerts,
+    color: false,
+  };
+}
+
+/** Whether a printer found on the network is already in the list: the same
+ * host or address, by any scheme or path. */
+export function alreadyListed(found: NetworkPrinter, printers: PrinterSettings[]): boolean {
+  const hosts = [found.host, found.address].filter((h): h is string => !!h).map((h) => h.toLowerCase());
+  return printers.some((p) => {
+    if (p.connection.kind !== "ipp") return false;
+    const host = /^ipps?:\/\/([^/:\s]+)/i.exec(p.connection.uri.trim())?.[1]?.toLowerCase();
+    return host !== undefined && hosts.includes(host);
+  });
+}
+
+/** Whether a row says where the printer is, so it can be checked or tested. */
+export function hasTarget(connection: PrinterConnection): boolean {
+  return connection.kind === "ipp" ? /^ipps?:\/\/[^/\s]+/.test(connection.uri.trim()) : connection.name.trim() !== "";
 }
 
 /** Where a printer is, in words. */

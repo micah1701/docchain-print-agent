@@ -1,10 +1,13 @@
 //! Windows system calls for the agent's service: protecting the API key
 //! with DPAPI, locking down the settings folder, creating the control pipe
 //! with a security descriptor, and telling whether a caller is an
-//! administrator, and starting a program elevated (the tray's settings
-//! window). With `crates/spooler/src/win.rs`, the only `unsafe` code.
+//! administrator, starting a program elevated (the tray's settings
+//! window), and finding printers on the network (`dnssd`). With
+//! `crates/spooler/src/win.rs`, the only `unsafe` code.
 #![cfg(windows)]
 #![allow(unsafe_code)]
+
+pub mod dnssd;
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -299,6 +302,85 @@ pub fn is_elevated() -> bool {
     got.is_ok() && elevation.TokenIsElevated != 0
 }
 
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// What Windows runs at sign-in for the current user under `name`, if anything.
+pub fn run_at_sign_in(name: &str) -> std::io::Result<Option<String>> {
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA};
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    let (key, value) = (wide(RUN_KEY), wide(name));
+    let mut buffer = vec![0u16; 1024];
+    loop {
+        let mut bytes = (buffer.len() * 2) as u32;
+        // SAFETY: `key` and `value` are NUL-terminated; `bytes` is the buffer's size in bytes.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(value.as_ptr()),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buffer.as_mut_ptr().cast()),
+                Some(&mut bytes),
+            )
+        };
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if status == ERROR_MORE_DATA {
+            buffer = vec![0u16; bytes as usize / 2 + 1];
+            continue;
+        }
+        if status.is_err() {
+            return Err(std::io::Error::from_raw_os_error(status.0 as i32));
+        }
+        let chars = (bytes as usize / 2).min(buffer.len());
+        let text = String::from_utf16_lossy(&buffer[..chars]);
+        return Ok(Some(text.trim_end_matches(char::from(0)).to_owned()));
+    }
+}
+
+/// Has Windows run `command` at sign-in for the current user under `name`,
+/// or stops it (`None`).
+pub fn set_run_at_sign_in(name: &str, command: Option<&str>) -> std::io::Result<()> {
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
+    };
+    let (key, value) = (wide(RUN_KEY), wide(name));
+    let status = match command {
+        Some(command) => {
+            let data = wide(command);
+            // SAFETY: `key`, `value` and `data` are NUL-terminated; the size counts `data`'s NUL.
+            unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(key.as_ptr()),
+                    PCWSTR(value.as_ptr()),
+                    REG_SZ.0,
+                    Some(data.as_ptr().cast()),
+                    (data.len() * 2) as u32,
+                )
+            }
+        }
+        // SAFETY: `key` and `value` are NUL-terminated.
+        None => match unsafe {
+            RegDeleteKeyValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(value.as_ptr()),
+            )
+        } {
+            ERROR_FILE_NOT_FOUND => return Ok(()),
+            status => status,
+        },
+    };
+    if status.is_err() {
+        return Err(std::io::Error::from_raw_os_error(status.0 as i32));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +390,20 @@ mod tests {
         let sealed = protect(b"dck_secret").unwrap();
         assert!(!sealed.windows(10).any(|w| w == b"dck_secret"));
         assert_eq!(unprotect(&sealed).unwrap(), b"dck_secret");
+    }
+
+    #[test]
+    fn sign_in_entries_round_trip() {
+        let name = format!("DocChainWinsysTest{}", std::process::id());
+        let command = r#""C:\Program Files\Doc Chain\tray.exe" --hidden"#;
+        assert_eq!(run_at_sign_in(&name).unwrap(), None);
+        set_run_at_sign_in(&name, Some(command)).unwrap();
+        let read = run_at_sign_in(&name);
+        set_run_at_sign_in(&name, None).unwrap();
+        assert_eq!(read.unwrap().as_deref(), Some(command));
+        assert_eq!(run_at_sign_in(&name).unwrap(), None);
+        // Removing what is not there is fine.
+        set_run_at_sign_in(&name, None).unwrap();
     }
 
     #[test]

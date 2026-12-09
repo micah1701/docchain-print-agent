@@ -5,13 +5,24 @@ import {
   api,
   CommandError,
   type ConnectionTest,
+  type NetworkPrinter,
   type PrinterSettings,
   type ProbeResult,
   type Queue,
   type Settings,
   type SettingsView,
+  type TestPrintResult,
 } from "./api.ts";
-import { NEW_SETTINGS, newPrinter, probeTarget, problems, tidy } from "./settings.ts";
+import {
+  alreadyListed,
+  fromNetwork,
+  hasTarget,
+  NEW_SETTINGS,
+  newPrinter,
+  probeTarget,
+  problems,
+  tidy,
+} from "./settings.ts";
 import { Callout, Section } from "./ui.tsx";
 
 /** The administrator's window: edit and save the settings. */
@@ -77,6 +88,7 @@ function Editor({
   const [saved, setSaved] = useState(false);
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const [test, setTest] = useState<ConnectionTest | "testing" | null>(null);
+  const [finding, setFinding] = useState<Finding>(null);
 
   const found = problems(settings, keySet && !replacingKey, key);
   const shown = showErrors ? found : {};
@@ -102,6 +114,15 @@ function Editor({
       setSaveProblem(e instanceof CommandError ? e.message : String(e));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function findPrinters() {
+    setFinding("looking");
+    try {
+      setFinding({ found: await api.discoverPrinters() });
+    } catch (e) {
+      setFinding({ problem: (e as Error).message });
     }
   }
 
@@ -192,6 +213,9 @@ function Editor({
           title="Printers"
           actions={
             <>
+              <button type="button" className="button" onClick={() => void findPrinters()} disabled={finding === "looking"}>
+                {finding === "looking" ? "Looking…" : "Find network printers"}
+              </button>
               <button
                 type="button"
                 className="button"
@@ -209,6 +233,14 @@ function Editor({
             </>
           }
         >
+          {finding && finding !== "looking" && (
+            <Discovered
+              finding={finding}
+              printers={settings.printers}
+              onAdd={(found) => update({ printers: [...settings.printers, fromNetwork(found)] })}
+              onClose={() => setFinding(null)}
+            />
+          )}
           {settings.printers.length === 0 && (
             <p className="muted">
               Add the printers Doc Chain may send copies to. A network printer is reached directly over IPP; a
@@ -269,6 +301,63 @@ function Editor({
   );
 }
 
+type Finding = "looking" | { found: NetworkPrinter[] } | { problem: string } | null;
+
+/** What answered on the network, to add with one click. */
+function Discovered({
+  finding,
+  printers,
+  onAdd,
+  onClose,
+}: {
+  finding: { found: NetworkPrinter[] } | { problem: string };
+  printers: PrinterSettings[];
+  onAdd: (found: NetworkPrinter) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="discovered">
+      <div className="row between">
+        <strong>Printers on the network</strong>
+        <button type="button" className="button" onClick={onClose}>
+          Done
+        </button>
+      </div>
+      {"problem" in finding ? (
+        <p className="error small">{finding.problem}</p>
+      ) : finding.found.length === 0 ? (
+        <p className="muted small">
+          No printer answered. Check that it is on and on the same network, or add it by its address.
+        </p>
+      ) : (
+        <>
+          <ul className="plain">
+            {finding.found.map((found) => {
+              const listed = alreadyListed(found, printers);
+              return (
+                <li key={found.uri} className="row between">
+                  <div>
+                    <strong>{found.name}</strong>
+                    {found.location && <span className="muted small"> · {found.location}</span>}
+                    <div className="muted mono small">{found.uri}</div>
+                  </div>
+                  <button type="button" className="button" disabled={listed} onClick={() => onAdd(found)}>
+                    {listed ? "Listed" : "Add"}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="muted small">
+            Printers are added by their IP address. Reserve that address for the printer in your router, so it
+            keeps it.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function PrinterRow({
   printer,
   queues,
@@ -283,6 +372,7 @@ function PrinterRow({
   onRemove: () => void;
 }) {
   const [probe, setProbe] = useState<ProbeResult | "probing" | null>(null);
+  const [testPage, setTestPage] = useState<TestPrintResult | "confirm" | "printing" | null>(null);
   const isIpps = printer.connection.kind === "ipp" && printer.connection.uri.trim().startsWith("ipps://");
   const queueName = printer.connection.kind === "queue" ? printer.connection.name : "";
 
@@ -292,6 +382,16 @@ function PrinterRow({
       setProbe(await api.probe(probeTarget(printer.connection).trim(), printer.acceptInvalidCerts));
     } catch (e) {
       setProbe({ ok: false, lines: [(e as Error).message] });
+    }
+  }
+
+  async function printTestPage() {
+    setTestPage("printing");
+    try {
+      const [tidied] = tidy({ ...NEW_SETTINGS, printers: [printer] }).printers;
+      setTestPage(await api.testPrint(tidied ?? printer));
+    } catch (e) {
+      setTestPage({ ok: false, message: (e as Error).message });
     }
   }
 
@@ -348,14 +448,41 @@ function PrinterRow({
           )}
         </div>
         <div className="row">
-          <button type="button" className="button" onClick={() => void runProbe()} disabled={probe === "probing"}>
+          <button
+            type="button"
+            className="button"
+            onClick={() => void runProbe()}
+            disabled={probe === "probing" || !hasTarget(printer.connection)}
+          >
             {probe === "probing" ? "Asking…" : "Check printer"}
+          </button>
+          <button
+            type="button"
+            className="button"
+            onClick={() => setTestPage("confirm")}
+            disabled={testPage === "printing" || testPage === "confirm" || !hasTarget(printer.connection)}
+          >
+            {testPage === "printing" ? "Sending…" : "Print test page"}
           </button>
           <button type="button" className="button danger" onClick={onRemove}>
             Remove
           </button>
         </div>
       </div>
+      {testPage === "confirm" && (
+        <div className="row confirm">
+          <span className="small">Print one page on this printer? It uses a sheet of paper.</span>
+          <button type="button" className="button primary" onClick={() => void printTestPage()}>
+            Print
+          </button>
+          <button type="button" className="button" onClick={() => setTestPage(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {testPage && typeof testPage === "object" && (
+        <p className={testPage.ok ? "good small" : "error small"}>{testPage.message}</p>
+      )}
       {probe && probe !== "probing" && (
         <pre className={probe.ok ? "probe" : "probe probe-bad"}>{probe.lines.join("\n")}</pre>
       )}

@@ -82,6 +82,12 @@ enum Command {
     },
     /// List the printers installed on this computer (for `queue` connections).
     Printers,
+    /// Look for IPP printers on the local network.
+    Discover {
+        /// How long to listen, in seconds.
+        #[arg(long, default_value_t = 3)]
+        wait: u64,
+    },
     /// Ask a printer about itself and say how the agent would print to it:
     /// an ipp:// or ipps:// address, or the name of a printer on this computer.
     Probe {
@@ -104,6 +110,18 @@ enum Command {
         color: bool,
         /// For a printer on this computer: save to this file instead of
         /// printing (needed by "Microsoft Print to PDF").
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Print the agent's test page, the way the tray app's Test print does.
+    TestPage {
+        /// An ipp:// or ipps:// address, or a printer on this computer by name.
+        printer: String,
+        #[arg(long)]
+        insecure: bool,
+        #[arg(long)]
+        color: bool,
+        /// For a printer on this computer: save to this file instead of printing.
         #[arg(long)]
         output: Option<PathBuf>,
     },
@@ -319,6 +337,38 @@ async fn run(cli: Cli, log: LogBuffer) -> Result<()> {
             println!("Use a name in agent.json as {{\"kind\": \"queue\", \"name\": \"...\"}}");
             Ok(())
         }
+        Command::Discover { wait } => {
+            let found = docchain_print_agent::discovery::discover(Duration::from_secs(wait))
+                .await
+                .map_err(anyhow::Error::msg)?;
+            if found.is_empty() {
+                println!("No IPP printers answered on the network");
+            }
+            for p in found {
+                println!("{}", p.name);
+                if let Some(model) = &p.make_model {
+                    println!("    model:    {model}");
+                }
+                if let Some(location) = &p.location {
+                    println!("    location: {location}");
+                }
+                println!(
+                    "    host:     {}{}",
+                    p.host,
+                    p.address.map(|a| format!(" ({a})")).unwrap_or_default()
+                );
+                println!(
+                    "    address:  {}{}",
+                    p.uri,
+                    if p.accept_invalid_certs {
+                        " (use --insecure: printers sign their own certificates)"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            Ok(())
+        }
         Command::Probe {
             printer,
             insecure,
@@ -347,37 +397,27 @@ async fn run(cli: Cli, log: LogBuffer) -> Result<()> {
             let title = pdf.file_name().map_or("Doc Chain test".into(), |n| {
                 n.to_string_lossy().into_owned()
             });
-            let sent = if is_ipp(&printer) {
-                let connection = PrinterConnection::Ipp { uri: printer };
-                let settings = PrinterConfig {
-                    name: "test".into(),
-                    connection: connection.clone(),
-                    accept_invalid_certs: insecure,
-                    color,
-                };
-                printing
-                    .print(&connection, Some(&settings), bytes, &title)
-                    .await
-            } else {
-                printing.spool(&printer, bytes, &title, color, output).await
-            }
-            .map_err(anyhow::Error::msg)?;
-            println!(
-                "Printer job {}, {}; waiting for it to finish",
-                sent.job_id(),
-                sent.how()
-            );
-            for _ in 0..120 {
-                match printing.check(&sent).await.map_err(anyhow::Error::msg)? {
-                    Outcome::Printed => {
-                        println!("Printed");
-                        return Ok(());
-                    }
-                    Outcome::Failed(detail) => bail!(detail),
-                    Outcome::Pending => tokio::time::sleep(Duration::from_secs(2)).await,
+            print_and_wait(&printing, printer, bytes, &title, insecure, color, output).await
+        }
+        Command::TestPage {
+            printer,
+            insecure,
+            color,
+            output,
+        } => {
+            let connection = if is_ipp(&printer) {
+                PrinterConnection::Ipp {
+                    uri: printer.clone(),
                 }
-            }
-            bail!("Not finished after 4 minutes")
+            } else {
+                PrinterConnection::Queue {
+                    name: printer.clone(),
+                }
+            };
+            let bytes = docchain_print_agent::testpage::for_printer(&printer, &connection, color);
+            let printing = Printing::new("Doc Chain", pdfium).map_err(anyhow::Error::msg)?;
+            let title = docchain_print_agent::testpage::TITLE;
+            print_and_wait(&printing, printer, bytes, title, insecure, color, output).await
         }
         Command::Convert {
             pdf,
@@ -405,6 +445,49 @@ async fn run(cli: Cli, log: LogBuffer) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Prints `bytes` (a PDF) and waits for the job to finish.
+async fn print_and_wait(
+    printing: &Printing,
+    printer: String,
+    bytes: Vec<u8>,
+    title: &str,
+    insecure: bool,
+    color: bool,
+    output: Option<PathBuf>,
+) -> Result<()> {
+    let sent = if is_ipp(&printer) {
+        let connection = PrinterConnection::Ipp { uri: printer };
+        let settings = PrinterConfig {
+            name: "test".into(),
+            connection: connection.clone(),
+            accept_invalid_certs: insecure,
+            color,
+        };
+        printing
+            .print(&connection, Some(&settings), bytes, title)
+            .await
+    } else {
+        printing.spool(&printer, bytes, title, color, output).await
+    }
+    .map_err(anyhow::Error::msg)?;
+    println!(
+        "Printer job {}, {}; waiting for it to finish",
+        sent.job_id(),
+        sent.how()
+    );
+    for _ in 0..120 {
+        match printing.check(&sent).await.map_err(anyhow::Error::msg)? {
+            Outcome::Printed => {
+                println!("Printed");
+                return Ok(());
+            }
+            Outcome::Failed(detail) => bail!(detail),
+            Outcome::Pending => tokio::time::sleep(Duration::from_secs(2)).await,
+        }
+    }
+    bail!("Not finished after 4 minutes")
 }
 
 /// The commands that talk to the service over its pipe.

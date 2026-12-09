@@ -1,13 +1,14 @@
 //! The service's end of the control pipe (see the `docchain-ipc` crate).
-//! Anyone signed in may read status, log and settings; changes, connection
-//! tests and probes need a caller running as administrator.
+//! Anyone signed in may read status, log and settings, and look for
+//! printers; changes, connection tests, probes and test pages need a caller
+//! running as administrator.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use docchain_ipc::{
-    ConnectionTest, ErrorCode, ProbeResult, Queue, Request, Response, SettingsView, key_hint,
-    read_message, write_message,
+    ConnectionTest, ErrorCode, PrinterSettings, ProbeResult, Queue, Request, Response,
+    SettingsView, TestPrintResult, key_hint, read_message, write_message,
 };
 use docchain_protocol::JobMode;
 use tokio::io::BufReader;
@@ -16,9 +17,11 @@ use tokio::sync::watch;
 
 use crate::agent::E2E_NOT_YET;
 use crate::client::ApiClient;
+use crate::config::PrinterConfig;
 use crate::host::Host;
 use crate::pdfium_dir;
-use crate::printing::Printing;
+use crate::printing::{Outcome, Printing};
+use crate::testpage;
 
 /// Who may change settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +109,10 @@ async fn handle(host: Arc<Host>, pipe: NamedPipeServer, trust: Trust) {
         };
         let needs_admin = matches!(
             request,
-            Request::SaveSettings { .. } | Request::TestConnection { .. } | Request::Probe { .. }
+            Request::SaveSettings { .. }
+                | Request::TestConnection { .. }
+                | Request::Probe { .. }
+                | Request::TestPrint { .. }
         );
         let response = if needs_admin
             && trust == Trust::Admins
@@ -162,6 +168,13 @@ pub async fn answer(host: &Host, request: Request) -> Response {
                 Err(e) => error(ErrorCode::Failed, e.to_string()),
             }
         }
+        Request::DiscoverPrinters => {
+            match crate::discovery::discover(Duration::from_secs(3)).await {
+                Ok(printers) => Response::Discovered { printers },
+                Err(e) => error(ErrorCode::Failed, e),
+            }
+        }
+        Request::TestPrint { printer } => Response::TestPrint(test_print(host, printer).await),
         Request::SaveSettings { settings, key } => {
             match host.store.save(&settings, key.as_deref()) {
                 Ok(()) => {
@@ -196,6 +209,63 @@ pub async fn answer(host: &Host, request: Request) -> Response {
             })
         }
     }
+}
+
+/// Prints the test page, then follows the job in the background and logs
+/// how it ended.
+async fn test_print(host: &Host, printer: PrinterSettings) -> TestPrintResult {
+    let failed = |message: String| TestPrintResult { ok: false, message };
+    let user_name = match host.store.settings() {
+        Ok(Some(settings)) => settings.user_name,
+        _ => "Doc Chain".into(),
+    };
+    let printing = match Printing::new(&user_name, pdfium_dir(host.pdfium_dir.clone())) {
+        Ok(printing) => Arc::new(printing),
+        Err(e) => return failed(e),
+    };
+    let pdf = testpage::for_printer(&printer.name, &printer.connection, printer.color);
+    let config = PrinterConfig {
+        name: printer.name.clone(),
+        connection: printer.connection.clone(),
+        accept_invalid_certs: printer.accept_invalid_certs,
+        color: printer.color,
+    };
+    tracing::info!("Printing a test page on {}", printer.name);
+    let sent = match printing
+        .print(&printer.connection, Some(&config), pdf, testpage::TITLE)
+        .await
+    {
+        Ok(sent) => sent,
+        Err(e) => {
+            tracing::warn!("The test page for {} failed: {e}", printer.name);
+            return failed(e);
+        }
+    };
+    let message = format!(
+        "Sent: printer job {}, {}. The log will say when it has printed",
+        sent.job_id(),
+        sent.how()
+    );
+    let name = printer.name;
+    tokio::spawn(async move {
+        for _ in 0..150 {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            match printing.check(&sent).await {
+                Ok(Outcome::Printed) => {
+                    tracing::info!("The test page printed on {name}");
+                    return;
+                }
+                Ok(Outcome::Failed(e)) => {
+                    tracing::warn!("The test page for {name} failed: {e}");
+                    return;
+                }
+                Ok(Outcome::Pending) => {}
+                Err(e) => tracing::debug!("Could not check the test page's job: {e}"),
+            }
+        }
+        tracing::warn!("The test page for {name} had not printed after 5 minutes");
+    });
+    TestPrintResult { ok: true, message }
 }
 
 async fn test_connection(host: &Host, api_url: &str, key: Option<String>) -> ConnectionTest {

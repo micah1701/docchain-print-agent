@@ -97,6 +97,10 @@ pub fn run() {
             commands::test_connection,
             commands::probe,
             commands::open_settings,
+            commands::discover_printers,
+            commands::test_print,
+            commands::autostart,
+            commands::set_autostart,
         ])
         .setup(move |app| {
             let handle = app.handle();

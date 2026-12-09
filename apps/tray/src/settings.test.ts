@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ago, stateLook } from "./format.ts";
-import { NEW_SETTINGS, newPrinter, problems, tidy } from "./settings.ts";
+import type { NetworkPrinter } from "./api.ts";
+import { alreadyListed, fromNetwork, hasTarget, NEW_SETTINGS, newPrinter, problems, tidy } from "./settings.ts";
 
 const KEY = "dck_abc123_secretpart";
 
@@ -63,5 +64,41 @@ describe("format", () => {
   it("names the state", () => {
     expect(stateLook("online", null)).toEqual({ label: "Online", tone: "good" });
     expect(stateLook(null, "notRunning").label).toBe("Service not running");
+  });
+});
+
+describe("printers found on the network", () => {
+  const hp: NetworkPrinter = {
+    name: "HP ENVY Inspire 7900 series [C708C7]",
+    makeModel: "HP ENVY Inspire 7900 series",
+    location: null,
+    host: "HP489EBDC708C7.local",
+    address: "10.0.0.169",
+    uri: "ipps://10.0.0.169/ipp/print",
+    acceptInvalidCerts: true,
+    color: true,
+  };
+
+  it("becomes a grayscale row named without its serial", () => {
+    expect(fromNetwork(hp)).toEqual({
+      name: "HP ENVY Inspire 7900 series",
+      connection: { kind: "ipp", uri: "ipps://10.0.0.169/ipp/print" },
+      acceptInvalidCerts: true,
+      color: false,
+    });
+  });
+
+  it("counts as listed by its address or host, by any scheme", () => {
+    const row = (uri: string) => ({ ...newPrinter("ipp"), connection: { kind: "ipp" as const, uri } });
+    expect(alreadyListed(hp, [row("ipp://10.0.0.169/ipp/print")])).toBe(true);
+    expect(alreadyListed(hp, [row("ipps://hp489ebdc708c7.local:443/x")])).toBe(true);
+    expect(alreadyListed(hp, [row("ipp://10.0.0.17/ipp/print"), newPrinter("queue")])).toBe(false);
+  });
+
+  it("can be tested once it says where it is", () => {
+    expect(hasTarget(newPrinter("ipp").connection)).toBe(false);
+    expect(hasTarget({ kind: "ipp", uri: "ipp://10.0.0.169/ipp/print" })).toBe(true);
+    expect(hasTarget(newPrinter("queue").connection)).toBe(false);
+    expect(hasTarget({ kind: "queue", name: "Brother" })).toBe(true);
   });
 });

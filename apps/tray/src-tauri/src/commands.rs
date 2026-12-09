@@ -2,8 +2,8 @@
 //! pipe; the service decides who may do what (changes need an administrator).
 
 use docchain_ipc::{
-    ConnectionTest, ErrorCode, IpcError, LogLine, PIPE_NAME, ProbeResult, Queue, Request, Response,
-    Settings, SettingsView, Status,
+    ConnectionTest, ErrorCode, IpcError, LogLine, NetworkPrinter, PIPE_NAME, PrinterSettings,
+    ProbeResult, Queue, Request, Response, Settings, SettingsView, Status, TestPrintResult,
 };
 use serde::Serialize;
 use tauri::AppHandle;
@@ -136,6 +136,63 @@ pub async fn probe(printer: String, insecure: bool) -> Answer<ProbeResult> {
     match ask(Request::Probe { printer, insecure }).await? {
         Response::Probe(result) => Ok(result),
         other => Err(unexpected(&other)),
+    }
+}
+
+#[tauri::command]
+pub async fn discover_printers() -> Answer<Vec<NetworkPrinter>> {
+    match ask(Request::DiscoverPrinters).await? {
+        Response::Discovered { printers } => Ok(printers),
+        other => Err(unexpected(&other)),
+    }
+}
+
+#[tauri::command]
+pub async fn test_print(printer: PrinterSettings) -> Answer<TestPrintResult> {
+    match ask(Request::TestPrint { printer }).await? {
+        Response::TestPrint(result) => Ok(result),
+        other => Err(unexpected(&other)),
+    }
+}
+
+/// The value under the signed-in user's `Run` key that starts the tray.
+#[cfg(windows)]
+const SIGN_IN_ENTRY: &str = "Doc Chain print agent";
+
+/// Whether the tray starts when the signed-in user signs in. Not through the
+/// service: it is the user's own setting, kept in their part of the registry.
+#[tauri::command]
+pub fn autostart() -> Answer<bool> {
+    #[cfg(windows)]
+    {
+        docchain_winsys::run_at_sign_in(SIGN_IN_ENTRY)
+            .map(|entry| entry.is_some())
+            .map_err(|e| CommandError::failed(e.to_string()))
+    }
+    #[cfg(not(windows))]
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn set_autostart(on: bool) -> Answer<()> {
+    #[cfg(windows)]
+    {
+        let command = if on {
+            let exe = std::env::current_exe().map_err(|e| CommandError::failed(e.to_string()))?;
+            Some(format!("\"{}\" {}", exe.display(), crate::HIDDEN_ARG))
+        } else {
+            None
+        };
+        docchain_winsys::set_run_at_sign_in(SIGN_IN_ENTRY, command.as_deref()).map_err(|e| {
+            CommandError::failed(format!("Could not change what starts at sign-in: {e}"))
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on;
+        Err(CommandError::failed(
+            "Starting at sign-in is Windows only, for now",
+        ))
     }
 }
 

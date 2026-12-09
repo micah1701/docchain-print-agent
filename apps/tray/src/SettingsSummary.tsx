@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { api, CommandError } from "./api.ts";
 import { SetUpButton } from "./SetUpButton.tsx";
 import { describeConnection } from "./settings.ts";
@@ -14,6 +15,7 @@ export function SettingsSummary() {
 
   return (
     <>
+      <SignIn />
       <div className="row between">
         <p className="muted">Only an administrator can change these. Windows asks for one.</p>
         <SetUpButton label={settings ? "Change settings…" : "Set up"} />
@@ -61,5 +63,43 @@ export function SettingsSummary() {
         </>
       )}
     </>
+  );
+}
+
+/** The tray's own setting, for whoever is signed in: no administrator needed. */
+function SignIn() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.autostart().then(setOn, (e: Error) => setProblem(e.message));
+  }, []);
+
+  async function change(next: boolean) {
+    setProblem(null);
+    try {
+      await api.setAutostart(next);
+      setOn(next);
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+  }
+
+  return (
+    <Section title="This computer">
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={on ?? false}
+          disabled={on === null}
+          onChange={(e) => void change(e.target.checked)}
+        />
+        Show the tray icon when I sign in to Windows
+      </label>
+      <p className="muted small">
+        The agent prints whether or not the tray icon is showing: it runs as a Windows service.
+      </p>
+      {problem && <p className="error small">{problem}</p>}
+    </Section>
   );
 }

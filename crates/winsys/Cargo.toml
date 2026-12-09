@@ -1,6 +1,6 @@
 [package]
 name = "docchain-winsys"
-description = "Windows system calls the agent needs beyond printing: DPAPI, folder permissions, the control pipe's security, admin checks, elevation"
+description = "Windows system calls the agent needs beyond printing: DPAPI, folder permissions, the control pipe's security, admin checks, elevation, DNS-SD discovery"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ publish.workspace = true
 tokio = { workspace = true }
 windows = { version = "0.101", features = [
   "Win32_Foundation",
+  "Win32_NetworkManagement_Dns",
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_Security_Cryptography",
