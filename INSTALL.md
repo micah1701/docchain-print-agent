@@ -16,8 +16,11 @@ administrator.
 
 ## 1. Download the installer and its checksum
 
-Download the installer from **Printing > Print agents** in Doc Chain. The same
-page shows the installer's **SHA-256 checksum**, a 64-character code like this:
+Download the installer from Doc Chain's documentation,
+[docchain.app/docs/print-agent](https://docchain.app/docs/print-agent) (no
+sign-in needed; the homepage and **Print agents** in Doc Chain link to it). The
+same page shows the installer's **SHA-256 checksum**, a 64-character code like
+this:
 
 ```
 e18f011fefb9cbe87e85af157497db859024f6f220c591b98d7c0d139caa8cf7
@@ -38,7 +41,7 @@ path if you saved the file somewhere else:
 Get-FileHash "$HOME\Downloads\DocChainPrintAgent-0.1.0-x64.msi"
 ```
 
-Compare the **Hash** it prints with the checksum on the Print agents page.
+Compare the **Hash** it prints with the checksum on the download page.
 Upper or lower case doesn't matter. Every character must match.
 
 **If they don't match, stop.** Delete the file, download it again, and if it
