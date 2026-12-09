@@ -180,6 +180,40 @@ job once the printer has it). Deleted from the queue before printing counts
 as failed. Out of paper, offline or an error keeps it waiting, with the
 reason in the log.
 
+### Updates
+
+The agent installs its own updates, but only ones signed with Doc Chain's
+update key. Each release carries `<installer>.update.json`, a statement of the
+product, version, platform, installer file, size and SHA-256, and
+`<installer>.update.json.sig`, an Ed25519 signature over the statement's exact
+bytes. The release workflow signs it with the `UPDATE_SIGNING_KEY` secret; the
+public half is `update-key.pub`, compiled into the agent (`none` turns updates
+off). `crates/update` holds the statement and the checks; `crates/release` is
+the tooling (`keygen`, `statement`, `sign`, `verify`), never shipped.
+
+The service runs as LOCAL SERVICE and cannot install software, so the
+installer registers a scheduled task, `\DocChain\Print agent update`, that
+runs `docchain-print-agent update run` as SYSTEM daily at 03:00 (with up to
+two hours' random delay) and 15 minutes after Windows starts. It asks Doc
+Chain for `<apiUrl>/downloads/print-agent/update.json` and `.sig` (Doc Chain
+relays them from the latest release), checks the signature, the product and
+the platform, and does nothing unless the version is newer. It downloads the
+installer, checks its size and SHA-256, and starts `msiexec /qn` on it, which
+replaces the agent and restarts the service. What it found is in
+`state\update.json`; its log is `logs\update.*.log`, and msiexec's
+`logs\update-<version>.log`.
+
+Neither Doc Chain nor GitHub can make the agent install something the key did
+not sign, and an older version is never installed. The **Install updates
+automatically** setting (`autoUpdate`, on by default) turns the automatic part
+off, for organizations that approve each version first. Then:
+
+```powershell
+docchain-print-agent update check     # is a newer signed version out? installs nothing
+docchain-print-agent update install   # as administrator: install it now
+docchain-print-agent update status    # what the last check found
+```
+
 ## Configuration
 
 | Field                          | Meaning                                                                                  |
@@ -218,7 +252,9 @@ copies report at once. Run one copy per key.
 | `crates/spooler`  | Windows printers: list, print through GDI, follow jobs                               |
 | `crates/winsys`   | DPAPI, folder permissions, pipe security, admin checks, elevation, DNS-SD, sign-in   |
 | `crates/ipc`      | The control pipe's messages and client, shared with the tray app                     |
-| `crates/agent`    | Config, Doc Chain client, the poll loop, printing, the service, and the CLI          |
+| `crates/update`   | Signed update statements: Ed25519 signing and the checks before installing           |
+| `crates/release`  | Release tooling, not shipped: the update-signing key, writing and signing statements |
+| `crates/agent`    | Config, Doc Chain client, the poll loop, printing, the service, updates and the CLI  |
 | `apps/tray`       | The tray app: React + Vite UI, and `src-tauri` (Tauri 2) speaking to the service     |
 
 `unsafe` code is only in `crates/spooler/src/win.rs` and `crates/winsys`.

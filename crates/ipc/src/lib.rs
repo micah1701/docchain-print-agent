@@ -31,6 +31,14 @@ pub struct Settings {
     pub watch_minutes: u32,
     #[serde(default = "default_user_name")]
     pub user_name: String,
+    /// Install signed updates when they come out (the default); off, an
+    /// administrator installs them.
+    #[serde(default = "default_auto_update")]
+    pub auto_update: bool,
+}
+
+fn default_auto_update() -> bool {
+    true
 }
 
 fn default_watch_minutes() -> u32 {
@@ -369,12 +377,14 @@ mod tests {
                 discover_queues: true,
                 watch_minutes: 30,
                 user_name: "Doc Chain".into(),
+                auto_update: false,
             },
             key: None,
         };
         let json = serde_json::to_value(&save).unwrap();
         assert_eq!(json["type"], "saveSettings");
         assert_eq!(json["settings"]["apiUrl"], "https://dc.example.com/api");
+        assert_eq!(json["settings"]["autoUpdate"], false);
         assert_eq!(
             json["settings"]["printers"][0]["connection"]["kind"],
             "queue"

@@ -196,6 +196,7 @@ mod tests {
             discover_queues: false,
             watch_minutes: 30,
             user_name: "Doc Chain".into(),
+            auto_update: true,
         }
     }
 

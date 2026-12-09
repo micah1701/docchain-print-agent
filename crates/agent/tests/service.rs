@@ -28,6 +28,7 @@ fn settings(api_url: &str) -> Settings {
         discover_queues: false,
         watch_minutes: 1,
         user_name: "Doc Chain".into(),
+        auto_update: true,
     }
 }
 

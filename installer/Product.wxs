@@ -12,7 +12,9 @@
     in the tray), with a Start menu shortcut;
   - pdfium.dll, and the agent's folder on PATH for its command line.
   The settings folder (%ProgramData%\DocChain\PrintAgent) is made by the agent
-  itself (`service prepare`) and stays when the agent is removed.
+  itself (`service prepare`) and stays when the agent is removed. The agent
+  also registers the scheduled task that installs signed updates
+  (`update register`), removed with the agent.
 
   The UpgradeCode never changes: a newer version replaces an older one.
 -->
@@ -99,6 +101,12 @@
     <CustomAction Id="PrepareSettings" FileKey="AgentExe" ExeCommand="service prepare"
                   Execute="deferred" Impersonate="no" Return="check" />
 
+    <!-- The scheduled task that installs signed updates, as SYSTEM (`update run`). -->
+    <CustomAction Id="RegisterUpdates" FileKey="AgentExe" ExeCommand="update register"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="UnregisterUpdates" FileKey="AgentExe" ExeCommand="update unregister"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
     <!-- Running trays hold their exe open: close them (they come back at sign-in). -->
     <util:CloseApplication Id="CloseTray" Target="docchain-print-tray.exe"
                            CloseMessage="yes" ElevatedCloseMessage="yes"
@@ -106,6 +114,8 @@
 
     <InstallExecuteSequence>
       <Custom Action="PrepareSettings" After="InstallFiles">NOT REMOVE~="ALL"</Custom>
+      <Custom Action="RegisterUpdates" After="PrepareSettings">NOT REMOVE~="ALL"</Custom>
+      <Custom Action="UnregisterUpdates" Before="RemoveFiles">REMOVE~="ALL"</Custom>
     </InstallExecuteSequence>
 
     <!-- A short wizard: welcome and notice, progress, then "Open the tray app". -->

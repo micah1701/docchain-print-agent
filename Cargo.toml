@@ -16,10 +16,14 @@ docchain-render = { path = "crates/render" }
 docchain-spooler = { path = "crates/spooler" }
 docchain-winsys = { path = "crates/winsys" }
 docchain-ipc = { path = "crates/ipc" }
+docchain-update = { path = "crates/update" }
 
 anyhow = "1"
+base64 = "0.22"
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
+ed25519-dalek = "2"
+getrandom = "0.3"
 hex = "0.4"
 pdfium-render = { version = "0.9", default-features = false, features = ["pdfium_8179", "thread_safe"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "http2"] }

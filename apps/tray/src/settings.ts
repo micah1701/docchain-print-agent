@@ -9,6 +9,7 @@ export const NEW_SETTINGS: Settings = {
   discoverQueues: false,
   watchMinutes: 30,
   userName: "Doc Chain",
+  autoUpdate: true,
 };
 
 export function newPrinter(kind: PrinterConnection["kind"]): PrinterSettings {

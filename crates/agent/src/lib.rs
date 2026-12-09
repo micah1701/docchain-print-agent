@@ -17,6 +17,7 @@ pub mod status;
 pub mod store;
 pub mod testpage;
 pub mod time;
+pub mod update;
 
 use std::path::PathBuf;
 

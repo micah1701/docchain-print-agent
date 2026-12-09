@@ -18,6 +18,8 @@ export interface Settings {
   discoverQueues: boolean;
   watchMinutes: number;
   userName: string;
+  /** Install signed updates when they come out. */
+  autoUpdate: boolean;
 }
 
 export interface SettingsView {

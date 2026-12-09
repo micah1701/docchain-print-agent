@@ -36,6 +36,23 @@ jobs:
       - name: Build the installer
         shell: pwsh
         run: scripts/build-msi.ps1
+      - name: Sign the update statement
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $statement = (Get-ChildItem dist -Filter *.update.json).FullName
+          if ((Get-Content update-key.pub -Raw).Trim() -eq "none") {
+            Write-Host "::warning::update-key.pub is 'none': this release is not signed, so agents will not install it themselves"
+            Remove-Item $statement
+            exit 0
+          }
+          if (-not $env:UPDATE_SIGNING_KEY) { throw "The UPDATE_SIGNING_KEY secret is not set" }
+          cargo run -q -p docchain-release -- sign $statement --key-env UPDATE_SIGNING_KEY
+          if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+          # The secret must match the public key the agents were built with.
+          cargo run -q -p docchain-release -- verify $statement --public-key update-key.pub
+          if ($LASTEXITCODE -ne 0) { throw "the signature does not verify with update-key.pub" }
       - name: Publish the release
         shell: pwsh
         env:

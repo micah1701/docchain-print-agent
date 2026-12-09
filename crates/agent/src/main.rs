@@ -64,6 +64,12 @@ enum Command {
         #[arg(long, default_value = docchain_ipc::PIPE_NAME, hide = true)]
         pipe: String,
     },
+    /// Check for and install signed updates.
+    #[cfg(windows)]
+    Update {
+        #[command(subcommand)]
+        action: UpdateCommand,
+    },
     /// Run the service's work in this console instead (development).
     #[cfg(windows)]
     Serve {
@@ -156,6 +162,27 @@ enum ServiceCommand {
     Run,
 }
 
+#[cfg(windows)]
+#[derive(Subcommand, Clone, Copy, PartialEq, Eq)]
+enum UpdateCommand {
+    /// Say whether a newer signed version is out (installs nothing).
+    Check,
+    /// Install a newer signed version now, if there is one (as administrator).
+    Install,
+    /// What the last check found.
+    Status,
+    /// What the scheduled task runs, as SYSTEM: installs a newer signed
+    /// version if automatic updates are on.
+    #[command(hide = true)]
+    Run,
+    /// Register the scheduled task (the installer does this).
+    #[command(hide = true)]
+    Register,
+    /// Remove the scheduled task (the installer does this).
+    #[command(hide = true)]
+    Unregister,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Kind {
     Pwg,
@@ -166,7 +193,7 @@ enum Kind {
 /// settings folder; always into `log` too, for the tray app.
 fn init_logging(
     log: &LogBuffer,
-    to_files: Option<PathBuf>,
+    to_files: Option<(PathBuf, &str)>,
 ) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
@@ -183,10 +210,10 @@ fn init_logging(
             None,
             None,
         ),
-        Some(dir) => {
+        Some((dir, prefix)) => {
             let appender = tracing_appender::rolling::Builder::new()
                 .rotation(tracing_appender::rolling::Rotation::DAILY)
-                .filename_prefix("agent")
+                .filename_prefix(prefix)
                 .filename_suffix("log")
                 .max_log_files(14)
                 .build(&dir);
@@ -222,7 +249,7 @@ fn main() -> ExitCode {
     {
         let store = docchain_print_agent::store::Store::machine();
         let _ = store.prepare();
-        let _guard = init_logging(&log, Some(store.logs_dir()));
+        let _guard = init_logging(&log, Some((store.logs_dir(), "agent")));
         return match docchain_print_agent::service::run(log) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -231,7 +258,23 @@ fn main() -> ExitCode {
             }
         };
     }
-    let _guard = init_logging(&log, None);
+    // The scheduled updater (as SYSTEM, no console) logs to its own daily files.
+    #[cfg(windows)]
+    let to_files = matches!(
+        cli.command,
+        Command::Update {
+            action: UpdateCommand::Run
+        }
+    )
+    .then(|| {
+        (
+            docchain_print_agent::store::Store::machine().logs_dir(),
+            "update",
+        )
+    });
+    #[cfg(not(windows))]
+    let to_files = None;
+    let _guard = init_logging(&log, to_files);
     let runtime = tokio::runtime::Runtime::new().expect("a Tokio runtime");
     match runtime.block_on(run(cli, log)) {
         Ok(()) => ExitCode::SUCCESS,
@@ -307,6 +350,8 @@ async fn run(cli: Cli, log: LogBuffer) -> Result<()> {
             from,
             pipe,
         } => windows_cli::setup(&pipe, api_url, from).await,
+        #[cfg(windows)]
+        Command::Update { action } => update(action).await,
         #[cfg(windows)]
         Command::Serve { dir, pipe } => {
             use docchain_print_agent::control::Trust;
@@ -619,6 +664,7 @@ mod windows_cli {
                 discover_queues: false,
                 watch_minutes: 30,
                 user_name: "Doc Chain".into(),
+                auto_update: true,
             }),
         };
         if let Some(url) = api_url {
@@ -662,4 +708,55 @@ mod windows_cli {
             other => Err(refused(other)),
         }
     }
+}
+
+#[cfg(windows)]
+async fn update(action: UpdateCommand) -> Result<()> {
+    use docchain_print_agent::store::Store;
+    use docchain_print_agent::update::{self, Outcome};
+    let store = Store::machine();
+    match action {
+        UpdateCommand::Status => {
+            match update::read_status(&store) {
+                Some(status) => println!("{}", serde_json::to_string_pretty(&status)?),
+                None => println!("No update check has run yet"),
+            }
+            return Ok(());
+        }
+        UpdateCommand::Register => {
+            let exe = std::env::current_exe()?;
+            store.prepare().map_err(anyhow::Error::msg)?;
+            return update::register_task(&exe, &store.state_dir()).map_err(anyhow::Error::msg);
+        }
+        UpdateCommand::Unregister => return update::unregister_task().map_err(anyhow::Error::msg),
+        UpdateCommand::Check | UpdateCommand::Install | UpdateCommand::Run => {}
+    }
+    if action == UpdateCommand::Install && !docchain_winsys::is_elevated() {
+        anyhow::bail!(
+            "Installing an update needs an administrator: run this in a terminal opened as administrator"
+        );
+    }
+    let install = action != UpdateCommand::Check;
+    let outcome = update::run(&store, install, action == UpdateCommand::Install).await;
+    match outcome.map_err(anyhow::Error::msg)? {
+        Outcome::NoKey => {
+            tracing::info!("This build has no update key, so it does not update itself")
+        }
+        Outcome::NotSetUp => {
+            tracing::info!("Not set up yet, so there is no Doc Chain to ask for updates")
+        }
+        Outcome::UpToDate => tracing::info!("Up to date ({AGENT_VERSION})"),
+        Outcome::Available(version) => tracing::info!(
+            "Version {version} is out (this is {AGENT_VERSION}). {}",
+            if install {
+                "Automatic updates are off: an administrator can run `docchain-print-agent update install`"
+            } else {
+                "Run `docchain-print-agent update install` as administrator to install it"
+            }
+        ),
+        Outcome::Installing(version) => tracing::info!(
+            "Installing version {version}: the service restarts when it is done (log: update-{version}.log)"
+        ),
+    }
+    Ok(())
 }

@@ -19,6 +19,8 @@ docchain-raster.workspace = true
 docchain-render.workspace = true
 docchain-spooler.workspace = true
 docchain-ipc.workspace = true
+docchain-update.workspace = true
+ed25519-dalek.workspace = true
 hex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -38,7 +40,11 @@ windows-service.workspace = true
 axum.workspace = true
 docchain-ipc.workspace = true
 docchain-spooler.workspace = true
+docchain-update.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true

@@ -60,6 +60,13 @@ export function SettingsSummary() {
               <dd>{settings.userName}</dd>
             </dl>
           </Section>
+          <Section title="Updates">
+            <p className="muted small">
+              {settings.autoUpdate
+                ? "Signed updates are installed automatically, once a day."
+                : "Updates are installed by an administrator."}
+            </p>
+          </Section>
         </>
       )}
     </>

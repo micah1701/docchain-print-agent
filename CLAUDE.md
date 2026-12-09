@@ -17,7 +17,9 @@ cargo run -p docchain-print-agent -- discover                          # IPP pri
 cd apps/tray && pnpm install && pnpm test && pnpm typecheck           # tray UI
 cd apps/tray && pnpm tauri dev                                         # tray app, live reload
 cd apps/tray && pnpm tauri build    # target/release/docchain-print-tray.exe (UI embedded)
-powershell -ExecutionPolicy Bypass -File scripts/build-msi.ps1   # dist/*.msi + .sha256
+powershell -ExecutionPolicy Bypass -File scripts/build-msi.ps1   # dist/*.msi + .sha256 + .update.json
+cargo run -p docchain-print-agent -- update check                  # read-only
+cargo run -p docchain-release -- verify <statement> --public-key update-key.pub
 ```
 
 A plain `cargo build` of the tray loads its UI from the Vite dev server
@@ -52,13 +54,21 @@ A plain `cargo build` of the tray loads its UI from the Vite dev server
     with UAC by `winsys::run_elevated`). The tray itself never runs elevated.
 11. Keep `@tauri-apps/api` and `@tauri-apps/cli` on the same minor version as
     the `tauri` crate (the CLI refuses to build otherwise).
+12. The update-signing secret exists only as the `UPDATE_SIGNING_KEY` Actions
+    secret. Never read, print, copy or commit it; `update-key.pub` holds the
+    public half. Test updates with a throwaway key (`docchain-release keygen`
+    into the scratchpad, and `DOCCHAIN_UPDATE_PUBLIC_KEY` at build time),
+    never the real one. An update is installed only if signed, for this
+    product and platform, newer, and the installer's size and SHA-256 match
+    (`crates/update`, `update.rs`): keep every one of those checks.
 
 ## Plan
 
 Phases (from Doc Chain backlog PRN-4): 1 headless core (done), 2 Windows
 spooler for `queue` connections (done), 3 Windows service + Tauri tray app
 (done: service, tray, discovery, test page, start at sign-in), 4 release (in
-progress): MSI (done: `installer/Product.wxs`, WiX 3.14.1, INSTALL.md), then
-downloads served by Doc Chain with the SHA-256, updates the service fetches
-and checks against an Ed25519 key built into the agent, and Authenticode
-signing once there is a certificate. Later: macOS/Linux (PRN-5), end-to-end orgs (PRN-6).
+progress): MSI (done: `installer/Product.wxs`, WiX 3.14.1, INSTALL.md),
+downloads served by Doc Chain with the SHA-256 (done), signed updates (built:
+the SYSTEM task `update run`, `crates/update`, `crates/release`; needs the
+real key), and Authenticode signing once there is a certificate. Public
+repositories: Doc Chain `docs/plans/print-agent-public-repos.md`. Later: macOS/Linux (PRN-5), end-to-end orgs (PRN-6).

@@ -128,6 +128,14 @@ online, with its printers.
 | The tray app, started when anyone signs in (each person can turn that off under **Settings** in the tray) | Same folder; Start menu: *Doc Chain print agent* |
 | Settings and the key (the key encrypted with Windows' DPAPI), readable only by the service and administrators | `C:\ProgramData\DocChain\PrintAgent` |
 
+**Updates.** Once a day, the agent asks Doc Chain for a newer version and
+installs it itself, but only one signed with Doc Chain's update key: a file
+anyone else changed or made is refused. If your organization must approve each
+new version first, turn off **Install updates automatically** in the settings;
+an administrator then installs a new version with
+`docchain-print-agent update install`, or by installing the new MSI over the
+old one.
+
 To remove it, use **Settings > Apps > Installed apps > Doc Chain print agent >
 Uninstall**. The settings folder stays, so reinstalling picks them up. Delete
 the folder to remove the key too.

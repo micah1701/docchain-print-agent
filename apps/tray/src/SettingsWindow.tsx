@@ -284,6 +284,22 @@ function Editor({
             </Field>
           </div>
         </Section>
+
+        <Section title="Updates">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={settings.autoUpdate}
+              onChange={(e) => update({ autoUpdate: e.target.checked })}
+            />
+            Install updates automatically
+          </label>
+          <p className="muted small">
+            Once a day, the agent asks Doc Chain for a newer version and installs it only if it is signed with Doc Chain's
+            update key. Turn this off if your organization must approve each new version first; an administrator then
+            installs it with <code>docchain-print-agent update install</code>.
+          </p>
+        </Section>
       </main>
       <footer className="footer">
         {saveProblem && <span className="error small">{saveProblem}</span>}

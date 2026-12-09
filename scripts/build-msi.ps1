@@ -1,5 +1,6 @@
 # Builds the installer: dist\DocChainPrintAgent-<version>-x64.msi, and beside it
-# the .msi.sha256 that people compare before installing.
+# the .msi.sha256 that people compare before installing and the unsigned
+# .update.json statement that the release workflow signs.
 #   powershell -ExecutionPolicy Bypass -File scripts/build-msi.ps1 [-SkipBuild]
 # Needs Rust, pnpm and (fetched here, checked by SHA-256) WiX 3.14.1 and pdfium.
 # -SkipBuild packages the release executables already in target\release.
@@ -89,6 +90,15 @@ if ($LASTEXITCODE -ne 0) { Remove-Item "$msi*" -ErrorAction SilentlyContinue; th
 $hash = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLowerInvariant()
 $name = Split-Path $msi -Leaf
 [IO.File]::WriteAllText("$msi.sha256", "$hash  $name`n", (New-Object System.Text.UTF8Encoding $false))
+
+# The update statement agents check before installing; the release workflow
+# signs it (docchain-release sign), which a local build cannot.
+$statement = $msi -replace '\.msi$', '.update.json'
+Push-Location $root
+try {
+  cargo run -q -p docchain-release -- statement $msi --out $statement
+  if ($LASTEXITCODE -ne 0) { throw "writing the update statement failed" }
+} finally { Pop-Location }
 Write-Host ""
 Write-Host "Built $msi"
 Write-Host "SHA-256 $hash"
