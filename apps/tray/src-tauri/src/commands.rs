@@ -155,9 +155,28 @@ pub async fn test_print(printer: PrinterSettings) -> Answer<TestPrintResult> {
     }
 }
 
-/// The value under the signed-in user's `Run` key that starts the tray.
+/// The `Run` value that starts the tray: the installer's, for every user
+/// (`--sign-in`), or the user's own (`--hidden`) when there is no installer's.
 #[cfg(windows)]
 const SIGN_IN_ENTRY: &str = "Doc Chain print agent";
+/// Where the user's choice is kept when the installer's entry starts the tray.
+#[cfg(windows)]
+const PREFS_KEY: &str = r"Software\DocChain\PrintAgent";
+#[cfg(windows)]
+const START_AT_SIGN_IN: &str = "StartAtSignIn";
+
+/// Whether this user wants the tray when the installer's entry starts it:
+/// yes, unless they turned it off.
+pub fn wants_sign_in() -> bool {
+    #[cfg(windows)]
+    {
+        docchain_winsys::user_number(PREFS_KEY, START_AT_SIGN_IN)
+            .map(|n| n != Some(0))
+            .unwrap_or(true)
+    }
+    #[cfg(not(windows))]
+    true
+}
 
 /// Whether the tray starts when the signed-in user signs in. Not through the
 /// service: it is the user's own setting, kept in their part of the registry.
@@ -165,9 +184,13 @@ const SIGN_IN_ENTRY: &str = "Doc Chain print agent";
 pub fn autostart() -> Answer<bool> {
     #[cfg(windows)]
     {
+        let failed = |e: std::io::Error| CommandError::failed(e.to_string());
+        if docchain_winsys::machine_runs_at_sign_in(SIGN_IN_ENTRY).map_err(failed)? {
+            return Ok(wants_sign_in());
+        }
         docchain_winsys::run_at_sign_in(SIGN_IN_ENTRY)
             .map(|entry| entry.is_some())
-            .map_err(|e| CommandError::failed(e.to_string()))
+            .map_err(failed)
     }
     #[cfg(not(windows))]
     Ok(false)
@@ -177,15 +200,22 @@ pub fn autostart() -> Answer<bool> {
 pub fn set_autostart(on: bool) -> Answer<()> {
     #[cfg(windows)]
     {
+        let failed = |e: std::io::Error| {
+            CommandError::failed(format!("Could not change what starts at sign-in: {e}"))
+        };
+        if docchain_winsys::machine_runs_at_sign_in(SIGN_IN_ENTRY).map_err(failed)? {
+            // The installer's entry starts it; a user entry would start it twice.
+            docchain_winsys::set_run_at_sign_in(SIGN_IN_ENTRY, None).map_err(failed)?;
+            return docchain_winsys::set_user_number(PREFS_KEY, START_AT_SIGN_IN, on.into())
+                .map_err(failed);
+        }
         let command = if on {
             let exe = std::env::current_exe().map_err(|e| CommandError::failed(e.to_string()))?;
             Some(format!("\"{}\" {}", exe.display(), crate::HIDDEN_ARG))
         } else {
             None
         };
-        docchain_winsys::set_run_at_sign_in(SIGN_IN_ENTRY, command.as_deref()).map_err(|e| {
-            CommandError::failed(format!("Could not change what starts at sign-in: {e}"))
-        })
+        docchain_winsys::set_run_at_sign_in(SIGN_IN_ENTRY, command.as_deref()).map_err(failed)
     }
     #[cfg(not(windows))]
     {
@@ -197,9 +227,10 @@ pub fn set_autostart(on: bool) -> Answer<()> {
 }
 
 /// Opens the settings window: here if this process is elevated, otherwise
-/// in a new process started through UAC.
+/// in a new process started through UAC. Async, so it runs off the main
+/// thread: building a window from a synchronous command deadlocks on Windows.
 #[tauri::command]
-pub fn open_settings(app: AppHandle) -> Answer<()> {
+pub async fn open_settings(app: AppHandle) -> Answer<()> {
     crate::tray::open_settings(&app)
 }
 

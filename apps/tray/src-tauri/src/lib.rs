@@ -15,8 +15,11 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 /// Starts the process as the settings window only.
 pub const SETTINGS_ARG: &str = "--settings";
-/// Starts the tray without showing its window (sign-in autostart).
+/// Starts the tray without showing its window (the user's own sign-in entry).
 pub const HIDDEN_ARG: &str = "--hidden";
+/// The installer's sign-in entry, run for every user: starts the tray
+/// hidden, unless this user turned starting at sign-in off.
+pub const SIGN_IN_ARG: &str = "--sign-in";
 
 pub const MAIN: &str = "main";
 pub const SETTINGS: &str = "settings";
@@ -61,6 +64,26 @@ pub fn settings_window(app: &AppHandle) -> tauri::Result<()> {
         .map(drop)
 }
 
+/// Starts this exe again through Explorer, which runs it as the signed-in
+/// user without elevation; false if that could not be started.
+fn restart_unelevated() -> bool {
+    #[cfg(windows)]
+    {
+        let (Ok(exe), Some(windows)) = (std::env::current_exe(), std::env::var_os("SystemRoot"))
+        else {
+            return false;
+        };
+        std::process::Command::new(std::path::Path::new(&windows).join("explorer.exe"))
+            .arg(exe)
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Whether this process runs as administrator past UAC.
 pub fn elevated() -> bool {
     #[cfg(windows)]
@@ -76,7 +99,17 @@ pub fn elevated() -> bool {
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let settings_only = args.iter().any(|a| a == SETTINGS_ARG);
-    let hidden = args.iter().any(|a| a == HIDDEN_ARG);
+    let sign_in = args.iter().any(|a| a == SIGN_IN_ARG);
+    if sign_in && !commands::wants_sign_in() {
+        return;
+    }
+    let hidden = sign_in || args.iter().any(|a| a == HIDDEN_ARG);
+    // The tray runs as the signed-in user, never elevated: started as
+    // administrator (by the installer's last page, say), it starts itself
+    // again through Explorer, which runs it unelevated.
+    if !settings_only && elevated() && restart_unelevated() {
+        return;
+    }
 
     let mut builder = tauri::Builder::default();
     #[cfg(windows)]

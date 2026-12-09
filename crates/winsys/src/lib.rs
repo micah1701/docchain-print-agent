@@ -306,16 +306,33 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// What Windows runs at sign-in for the current user under `name`, if anything.
 pub fn run_at_sign_in(name: &str) -> std::io::Result<Option<String>> {
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    read_text(HKEY_CURRENT_USER, RUN_KEY, name)
+}
+
+/// Whether Windows runs something under `name` at every user's sign-in
+/// (the installer's entry, in the machine's part of the registry).
+pub fn machine_runs_at_sign_in(name: &str) -> std::io::Result<bool> {
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    Ok(read_text(HKEY_LOCAL_MACHINE, RUN_KEY, name)?.is_some())
+}
+
+/// A text value from the registry; `None` if it is not there.
+fn read_text(
+    hive: windows::Win32::System::Registry::HKEY,
+    key: &str,
+    name: &str,
+) -> std::io::Result<Option<String>> {
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA};
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-    let (key, value) = (wide(RUN_KEY), wide(name));
+    use windows::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
+    let (key, value) = (wide(key), wide(name));
     let mut buffer = vec![0u16; 1024];
     loop {
         let mut bytes = (buffer.len() * 2) as u32;
         // SAFETY: `key` and `value` are NUL-terminated; `bytes` is the buffer's size in bytes.
         let status = unsafe {
             RegGetValueW(
-                HKEY_CURRENT_USER,
+                hive,
                 PCWSTR(key.as_ptr()),
                 PCWSTR(value.as_ptr()),
                 RRF_RT_REG_SZ,
@@ -338,6 +355,56 @@ pub fn run_at_sign_in(name: &str) -> std::io::Result<Option<String>> {
         let text = String::from_utf16_lossy(&buffer[..chars]);
         return Ok(Some(text.trim_end_matches(char::from(0)).to_owned()));
     }
+}
+
+/// A number the current user's settings keep under `key`; `None` if unset.
+pub fn user_number(key: &str, name: &str) -> std::io::Result<Option<u32>> {
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let (key, value) = (wide(key), wide(name));
+    let mut number = 0u32;
+    let mut bytes = 4u32;
+    // SAFETY: `key` and `value` are NUL-terminated; `number` holds the 4 bytes asked for.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut number as *mut u32).cast()),
+            Some(&mut bytes),
+        )
+    };
+    if status == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    if status.is_err() {
+        return Err(std::io::Error::from_raw_os_error(status.0 as i32));
+    }
+    Ok(Some(number))
+}
+
+/// Keeps a number in the current user's settings under `key`, making the key.
+pub fn set_user_number(key: &str, name: &str, number: u32) -> std::io::Result<()> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
+    let (key, value) = (wide(key), wide(name));
+    let data = number.to_le_bytes();
+    // SAFETY: `key` and `value` are NUL-terminated; `data` is the 4-byte value.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            REG_DWORD.0,
+            Some(data.as_ptr().cast()),
+            4,
+        )
+    };
+    if status.is_err() {
+        return Err(std::io::Error::from_raw_os_error(status.0 as i32));
+    }
+    Ok(())
 }
 
 /// Has Windows run `command` at sign-in for the current user under `name`,
@@ -404,6 +471,31 @@ mod tests {
         assert_eq!(run_at_sign_in(&name).unwrap(), None);
         // Removing what is not there is fine.
         set_run_at_sign_in(&name, None).unwrap();
+    }
+
+    #[test]
+    fn user_numbers_round_trip() {
+        let key = format!(r"Software\DocChainWinsysTest{}", std::process::id());
+        assert_eq!(user_number(&key, "Flag").unwrap(), None);
+        set_user_number(&key, "Flag", 0).unwrap();
+        let read = user_number(&key, "Flag");
+        set_user_number(&key, "Flag", 7).unwrap();
+        let again = user_number(&key, "Flag");
+        delete_test_key(&key);
+        assert_eq!(read.unwrap(), Some(0));
+        assert_eq!(again.unwrap(), Some(7));
+    }
+
+    fn delete_test_key(key: &str) {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyW};
+        let key = wide(key);
+        // SAFETY: `key` is NUL-terminated.
+        let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr())) };
+    }
+
+    #[test]
+    fn a_missing_machine_entry_is_not_run() {
+        assert!(!machine_runs_at_sign_in("DocChainWinsysTestNoSuchEntry").unwrap());
     }
 
     #[test]

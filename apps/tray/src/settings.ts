@@ -57,9 +57,9 @@ export function probeTarget(connection: PrinterConnection): string {
   return connection.kind === "ipp" ? connection.uri : connection.name;
 }
 
-/** Keys are `dck_<id>_<secret>`. */
+/** Keys are `dck_<id>_<secret>`; the secret is base64url, so it may hold `-` and `_`. */
 export function looksLikeKey(key: string): boolean {
-  return /^dck_[A-Za-z0-9]+_[A-Za-z0-9]+$/.test(key.trim());
+  return /^dck_[A-Za-z0-9]+_[A-Za-z0-9_-]+$/.test(key.trim());
 }
 
 /** Problems keyed by field (`apiUrl`, `key`, `printers.0.name`, ...); empty when it can be saved. */
@@ -72,7 +72,7 @@ export function problems(settings: Settings, keySet: boolean, newKey: string): R
     found.apiUrl = "Use https:// (http:// is only for a Doc Chain on this computer)";
   }
   const key = newKey.trim();
-  if (key && !looksLikeKey(key)) found.key = "A print agent key starts dck_ (copy it from Doc Chain)";
+  if (key && !looksLikeKey(key)) found.key = "This isn't a whole print agent key (dck_…_…): copy it again from Doc Chain";
   if (!key && !keySet) found.key = "Paste the print agent's key from Doc Chain";
 
   const names = new Set<string>();

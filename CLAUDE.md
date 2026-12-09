@@ -17,6 +17,7 @@ cargo run -p docchain-print-agent -- discover                          # IPP pri
 cd apps/tray && pnpm install && pnpm test && pnpm typecheck           # tray UI
 cd apps/tray && pnpm tauri dev                                         # tray app, live reload
 cd apps/tray && pnpm tauri build    # target/release/docchain-print-tray.exe (UI embedded)
+powershell -ExecutionPolicy Bypass -File scripts/build-msi.ps1   # dist/*.msi + .sha256
 ```
 
 A plain `cargo build` of the tray loads its UI from the Vite dev server
@@ -56,5 +57,8 @@ A plain `cargo build` of the tray loads its UI from the Vite dev server
 
 Phases (from Doc Chain backlog PRN-4): 1 headless core (done), 2 Windows
 spooler for `queue` connections (done), 3 Windows service + Tauri tray app
-(done: service, tray, discovery, test page, start at sign-in), 4 MSI (it
-should turn on the tray's start-at-sign-in for each user), signing, updater. Later: macOS/Linux (PRN-5), end-to-end orgs (PRN-6).
+(done: service, tray, discovery, test page, start at sign-in), 4 release (in
+progress): MSI (done: `installer/Product.wxs`, WiX 3.14.1, INSTALL.md), then
+downloads served by Doc Chain with the SHA-256, updates the service fetches
+and checks against an Ed25519 key built into the agent, and Authenticode
+signing once there is a certificate. Later: macOS/Linux (PRN-5), end-to-end orgs (PRN-6).

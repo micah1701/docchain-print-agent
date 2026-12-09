@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Doc Chain print agent's installer (WiX 3). Built by scripts/build-msi.ps1,
+  which passes Version, Bin (the release executables), Pdfium (pdfium.dll),
+  Stage (THIRD-PARTY-NOTICES.txt, which it writes), Icon and SourceDir (this
+  folder).
+
+  Installs, for the whole computer:
+  - the agent, registered as the DocChainPrintAgent service (LOCAL SERVICE,
+    starts with Windows, restarted by Windows if it stops);
+  - the tray app, started at every user's sign-in (each user can turn that off
+    in the tray), with a Start menu shortcut;
+  - pdfium.dll, and the agent's folder on PATH for its command line.
+  The settings folder (%ProgramData%\DocChain\PrintAgent) is made by the agent
+  itself (`service prepare`) and stays when the agent is removed.
+
+  The UpgradeCode never changes: a newer version replaces an older one.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Product Id="*"
+           Name="Doc Chain print agent"
+           Language="1033"
+           Version="$(var.Version)"
+           Manufacturer="Doc Chain"
+           UpgradeCode="ACC48470-66FC-44BD-BFA5-A326B6D71BE1">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"
+             Description="Doc Chain print agent $(var.Version)" />
+
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of the Doc Chain print agent is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Condition Message="The Doc Chain print agent needs 64-bit Windows 10 or later.">
+      <![CDATA[Installed OR (VersionNT64 >= 603)]]>
+    </Condition>
+
+    <Icon Id="AppIcon" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://docchain.app" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="CompanyFolder" Name="DocChain">
+          <Directory Id="INSTALLDIR" Name="PrintAgent" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="Agent" Guid="*" Win64="yes">
+        <File Id="AgentExe" Source="$(var.Bin)\docchain-print-agent.exe" KeyPath="yes" />
+        <ServiceInstall Id="AgentService"
+                        Name="DocChainPrintAgent"
+                        DisplayName="Doc Chain print agent"
+                        Description="Prints Doc Chain controlled copies on this network's printers and reports what happened."
+                        Type="ownProcess"
+                        Start="auto"
+                        ErrorControl="normal"
+                        Account="NT AUTHORITY\LocalService"
+                        Arguments="service run"
+                        Vital="yes">
+          <ServiceDependency Id="Spooler" />
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart" RestartServiceDelayInSeconds="10"
+                              ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl Id="AgentServiceControl" Name="DocChainPrintAgent"
+                        Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        <Environment Id="AgentOnPath" Name="PATH" Value="[INSTALLDIR]" Action="set" Part="last"
+                     System="yes" Permanent="no" />
+      </Component>
+
+      <Component Id="Tray" Guid="*" Win64="yes">
+        <File Id="TrayExe" Source="$(var.Bin)\docchain-print-tray.exe" KeyPath="yes">
+          <Shortcut Id="TrayShortcut" Directory="ProgramMenuFolder" Name="Doc Chain print agent"
+                    Description="Status, printers and settings of the Doc Chain print agent"
+                    WorkingDirectory="INSTALLDIR" Advertise="no" Icon="AppIcon" />
+        </File>
+        <!-- Every user's sign-in; the tray exits at once for users who turned it off. -->
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                       Name="Doc Chain print agent" Type="string"
+                       Value="&quot;[#TrayExe]&quot; --sign-in" />
+      </Component>
+
+      <Component Id="Pdfium" Guid="*" Win64="yes">
+        <File Id="PdfiumDll" Source="$(var.Pdfium)\pdfium.dll" KeyPath="yes" />
+        <File Id="Notices" Source="$(var.Stage)\THIRD-PARTY-NOTICES.txt" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Main" Title="Doc Chain print agent" Level="1" Absent="disallow">
+      <ComponentRef Id="Agent" />
+      <ComponentRef Id="Tray" />
+      <ComponentRef Id="Pdfium" />
+    </Feature>
+
+    <!-- The settings folder, readable only by the service and administrators. -->
+    <CustomAction Id="PrepareSettings" FileKey="AgentExe" ExeCommand="service prepare"
+                  Execute="deferred" Impersonate="no" Return="check" />
+
+    <!-- Running trays hold their exe open: close them (they come back at sign-in). -->
+    <util:CloseApplication Id="CloseTray" Target="docchain-print-tray.exe"
+                           CloseMessage="yes" ElevatedCloseMessage="yes"
+                           TerminateProcess="1" Timeout="5" RebootPrompt="no" />
+
+    <InstallExecuteSequence>
+      <Custom Action="PrepareSettings" After="InstallFiles">NOT REMOVE~="ALL"</Custom>
+    </InstallExecuteSequence>
+
+    <!-- A short wizard: welcome and notice, progress, then "Open the tray app". -->
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.SourceDir)\Notice.rtf" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open the print agent to set it up" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#TrayExe]" />
+    <CustomAction Id="OpenTray" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="OpenTray">
+        WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed
+      </Publish>
+    </UI>
+  </Product>
+</Wix>

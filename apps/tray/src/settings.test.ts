@@ -23,6 +23,15 @@ describe("settings problems", () => {
 
   it("refuses something that is not a key", () => {
     expect(problems({ ...NEW_SETTINGS, apiUrl: "https://x.example" }, true, "sk_live_123").key).toMatch(/dck_/);
+    expect(problems({ ...NEW_SETTINGS, apiUrl: "https://x.example" }, true, "dck_abc123").key).toMatch(/dck_/);
+  });
+
+  it("takes Doc Chain's keys, whose secret may hold - and _", () => {
+    const ok = { ...NEW_SETTINGS, apiUrl: "https://docchain.app" };
+    // The shape Doc Chain makes: dck_<12 lowercase or digits>_<43 base64url>.
+    const real = "dck_0a1b2c3d4e5f_Xy-9_kLmNoPqRsTuVwXyZ0123456789-_abcdefghijkl";
+    expect(problems(ok, false, real)).toEqual({});
+    expect(problems(ok, false, ` ${real}\n`)).toEqual({});
   });
 
   it("checks each printer", () => {

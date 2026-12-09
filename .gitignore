@@ -6,3 +6,6 @@
 agent.json
 *.pwg
 *.urf
+# installer tools and output (scripts/build-msi.ps1)
+/tools/
+/dist/

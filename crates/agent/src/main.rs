@@ -147,6 +147,10 @@ enum ServiceCommand {
     Uninstall,
     Start,
     Stop,
+    /// Create the settings folder, readable only by the service and
+    /// administrators. The installer runs this; `install` does it too.
+    #[command(hide = true)]
+    Prepare,
     /// What Windows runs; not for use by hand.
     #[command(hide = true)]
     Run,
@@ -272,6 +276,20 @@ async fn run(cli: Cli, log: LogBuffer) -> Result<()> {
                     println!(
                         "Removed the service; its settings stay in %ProgramData%\\DocChain\\PrintAgent"
                     );
+                }
+                ServiceCommand::Prepare => {
+                    // During an upgrade the old service may still be letting
+                    // go of its files: try for a few seconds before failing.
+                    let store = docchain_print_agent::store::Store::machine();
+                    let mut tries = 0;
+                    while let Err(error) = store.prepare() {
+                        tries += 1;
+                        if tries == 10 {
+                            anyhow::bail!(error);
+                        }
+                        eprintln!("{error}; trying again");
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                    }
                 }
                 ServiceCommand::Start => service::start()?,
                 ServiceCommand::Stop => service::stop()?,

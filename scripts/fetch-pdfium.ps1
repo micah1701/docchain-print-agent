@@ -13,7 +13,7 @@ $root = Join-Path $PSScriptRoot ".."
 $target = Join-Path $root "pdfium"
 $dll = Join-Path $target "pdfium.dll"
 $stamp = Join-Path $target "RELEASE"
-if ((Test-Path $dll) -and (Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq "$release $sha256")) {
+if ((Test-Path $dll) -and (Test-Path (Join-Path $target "licenses")) -and (Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq "$release $sha256")) {
   Write-Host "pdfium $release already in $target"
   exit 0
 }
@@ -38,6 +38,10 @@ if ($LASTEXITCODE -ne 0) { throw "Could not extract $download" }
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $extract "bin\pdfium.dll") $dll -Force
 Copy-Item (Join-Path $extract "LICENSE") (Join-Path $target "LICENSE") -Force
+# The licences of pdfium and the libraries built into it (shipped in the installer).
+$licenses = Join-Path $target "licenses"
+if (Test-Path $licenses) { Remove-Item -Recurse -Force $licenses }
+Copy-Item (Join-Path $extract "licenses") $licenses -Recurse
 Set-Content -Path $stamp -Value "$release $sha256" -Encoding ascii
 Remove-Item -Recurse -Force $extract
 Remove-Item $download

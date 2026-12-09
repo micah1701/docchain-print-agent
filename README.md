@@ -8,8 +8,9 @@ reports what happened. People who print through an agent never handle a PDF.
 This is the Rust replacement for Doc Chain's TypeScript/Docker agent
 (`apps/print-agent` there; backlog PRN-4). It reads the same `agent.json`.
 
-**Status: phase 3 in progress. The Windows service and its control pipe are
-done; the tray app comes next.**
+**Status: phase 4 in progress. The service, the tray app and the installer
+(MSI) work; signed updates and downloads from Doc Chain come next.** To install
+it, see [INSTALL.md](INSTALL.md).
 
 - Managed organizations only. End-to-end organizations keep the Docker agent
   for now: the agent fails their jobs with a message saying so.
@@ -22,8 +23,29 @@ done; the tray app comes next.**
   driver, so any printer Windows can print to works: USB, WSD, vendor drivers.
   Pages are shrunk to fit the printable area (never enlarged), centred, and
   turned to match the paper. Grayscale unless the printer has `"color": true`.
-- Runs as a Windows service (`DocChainPrintAgent`). The tray app (next) and
-  the installer come later.
+- Runs as a Windows service (`DocChainPrintAgent`), with a tray app for
+  status and settings, installed by one MSI.
+
+## Building from source
+
+You need Windows 10 or 11 (64-bit), Rust (stable, MSVC toolchain), Node.js 24
+and pnpm 10. Then:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-msi.ps1
+```
+
+It fetches WiX 3.14.1 and pdfium (each checked against a pinned SHA-256),
+builds the agent and the tray app in release mode, and writes
+`dist\DocChainPrintAgent-<version>-x64.msi` with its `.msi.sha256` beside it.
+`-SkipBuild` packages executables already in `targetelease`.
+
+The installer (`installer/Product.wxs`) installs the service, the tray app
+(started at every user's sign-in with `--sign-in`; each user can turn that
+off), pdfium and `THIRD-PARTY-NOTICES.txt` into `C:\Program Files\DocChain\PrintAgent`,
+and puts that folder on `PATH`. It runs `docchain-print-agent service prepare`
+as SYSTEM to make the settings folder, and leaves that folder in place when it
+is removed. A newer MSI replaces an older one (fixed `UpgradeCode`).
 
 ## Build and run
 
@@ -80,8 +102,11 @@ window with:
   and the latest jobs.
 - **Log:** the service's recent log, following live.
 - **Settings:** the current settings, read-only, and whether the tray icon
-  shows when you sign in to Windows (your own setting, under your `Run`
-  registry key, so it needs no administrator).
+  shows when you sign in to Windows. It is your own setting, so it needs no
+  administrator. Installed by the MSI, the machine's `Run` entry starts the
+  tray for everyone (`--sign-in`) and the box keeps your choice in
+  `HKCU\Software\DocChain\PrintAgent` (`StartAtSignIn`, 0 for off); without
+  it, the box adds or removes an entry under your own `Run` key.
 
 The tray runs as the signed-in user and changes nothing. **Change
 settings…** (or **Set up**) starts a second copy with `--settings` as
