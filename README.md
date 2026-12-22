@@ -1,6 +1,6 @@
 # Doc Chain print agent
 
-A native print agent for [Doc Chain](https://github.com/micah1701/docchain).
+A native print agent for [Doc Chain](https://docchain.app).
 It runs on a machine on the customer's network, waits for print jobs, checks
 each job's stamped copies against the hash Doc Chain gives, prints them, and
 reports what happened. People who print through an agent never handle a PDF.
@@ -8,9 +8,10 @@ reports what happened. People who print through an agent never handle a PDF.
 This is the Rust replacement for Doc Chain's TypeScript/Docker agent
 (`apps/print-agent` there; backlog PRN-4). It reads the same `agent.json`.
 
-**Status: phase 4 in progress. The service, the tray app and the installer
-(MSI) work; signed updates and downloads from Doc Chain come next.** To install
-it, see [INSTALL.md](INSTALL.md).
+![Screenshot of Doc Chain Printer Agent Windows UI](docchain-printer-agent-screenshot.png)
+
+**Status: Beta.** The service, the tray app and the installer
+(MSI) work. To install, see [INSTALL.md](INSTALL.md).
 
 - Managed organizations only. End-to-end organizations keep the Docker agent
   for now: the agent fails their jobs with a message saying so.
@@ -38,7 +39,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build-msi.ps1
 It fetches WiX 3.14.1 and pdfium (each checked against a pinned SHA-256),
 builds the agent and the tray app in release mode, and writes
 `dist\DocChainPrintAgent-<version>-x64.msi` with its `.msi.sha256` beside it.
-`-SkipBuild` packages executables already in `targetelease`.
+`-SkipBuild` packages executables already in `target
+elease`.
 
 The installer (`installer/Product.wxs`) installs the service, the tray app
 (started at every user's sign-in with `--sign-in`; each user can turn that
@@ -216,18 +218,18 @@ docchain-print-agent update status    # what the last check found
 
 ## Configuration
 
-| Field                          | Meaning                                                                                  |
-| ------------------------------ | ---------------------------------------------------------------------------------------- |
-| `apiUrl`                       | The Doc Chain API, including any prefix (the hosted build serves it under `/api`)        |
-| `key`                          | The agent's key; better in `DOCCHAIN_AGENT_KEY`                                          |
-| `printers[]`                   | `{ name, connection }`, where `connection` is `{ kind: "ipp", uri }` or `{ kind: "queue", name }` (a Windows printer) |
-| `printers[].acceptInvalidCerts` | For `ipps://` printers with a self-signed certificate                                    |
-| `printers[].color`             | Print in color when the printer has it (default grayscale)                               |
-| `discoverQueues`               | Also report the Windows printers not listed here (false)                                 |
-| `stateDir`                     | Where the agent keeps its state (`./state`; `PRINT_AGENT_STATE_DIR` overrides)            |
-| `watchMinutes`                 | How long to follow a sent job before leaving it as sent (30)                             |
-| `userName`                     | The job owner printers show ("Doc Chain")                                                |
-| `pdfiumDir`                    | Where `pdfium.dll` is (default beside the executable, else `./pdfium`)                    |
+| Field                           | Meaning                                                                                                               |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `apiUrl`                        | The Doc Chain API, including any prefix (the hosted build serves it under `/api`)                                     |
+| `key`                           | The agent's key; better in `DOCCHAIN_AGENT_KEY`                                                                       |
+| `printers[]`                    | `{ name, connection }`, where `connection` is `{ kind: "ipp", uri }` or `{ kind: "queue", name }` (a Windows printer) |
+| `printers[].acceptInvalidCerts` | For `ipps://` printers with a self-signed certificate                                                                 |
+| `printers[].color`              | Print in color when the printer has it (default grayscale)                                                            |
+| `discoverQueues`                | Also report the Windows printers not listed here (false)                                                              |
+| `stateDir`                      | Where the agent keeps its state (`./state`; `PRINT_AGENT_STATE_DIR` overrides)                                        |
+| `watchMinutes`                  | How long to follow a sent job before leaving it as sent (30)                                                          |
+| `userName`                      | The job owner printers show ("Doc Chain")                                                                             |
+| `pdfiumDir`                     | Where `pdfium.dll` is (default beside the executable, else `./pdfium`)                                                |
 
 The state directory holds `handled-jobs.json`: every job the agent has
 started. A job is written there before anything reaches the printer, so a
